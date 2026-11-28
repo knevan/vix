@@ -210,7 +210,7 @@ ERL_NIF_TERM nif_foreign_get_suffixes(ErlNifEnv *env, int argc,
   gchar **suffixes;
   ERL_NIF_TERM list;
   ERL_NIF_TERM bin;
-  ssize_t length;
+  size_t length;
   unsigned char *temp;
 
   start = enif_monotonic_time(ERL_NIF_USEC);
@@ -318,7 +318,7 @@ ERL_NIF_TERM nif_foreign_get_loader_suffixes(ErlNifEnv *env, int argc,
   gchar **loader_suffixes;
   ERL_NIF_TERM list;
   ERL_NIF_TERM bin;
-  ssize_t length;
+  size_t length;
   unsigned char *temp;
 
   start = enif_monotonic_time(ERL_NIF_USEC);

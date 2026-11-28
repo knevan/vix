@@ -66,7 +66,9 @@ defmodule Vix.MixProject do
               "<%= cxx %> -arch arm64"
             }
           },
-          {:win32, :nt} => %{}
+          {:win32, :nt} => %{
+            "x86_64-windows-msvc" => {"cl", "cl"}
+          }
         }
       ],
 
@@ -135,7 +137,7 @@ defmodule Vix.MixProject do
       # Keep the Hex package limited to runtime build inputs.
       # Repository-only helpers such as scripts/ are intentionally excluded.
       files:
-        ~w(lib build_scripts checksum.exs mix.exs README.md DEVELOPMENT.md LICENSE Makefile c_src/Makefile c_src/*.{h,c} c_src/g_object/*.{h,c}),
+        ~w(lib build_scripts checksum.exs mix.exs README.md DEVELOPMENT.md LICENSE Makefile Makefile.win c_src/Makefile c_src/Makefile.win c_src/*.{h,c} c_src/g_object/*.{h,c}),
       links: %{
         GitHub: @scm_url,
         libvips: "https://libvips.github.io/libvips"
@@ -171,7 +173,12 @@ defmodule Vix.MixProject do
 
   defp aliases do
     [
-      deep_clean: "cmd make clean_precompiled_libvips",
+      deep_clean:
+        if match?({:win32, _}, :os.type()) do
+          "cmd nmake /NOLOGO /F Makefile.win clean_precompiled_libvips"
+        else
+          "cmd make clean_precompiled_libvips"
+        end,
       precompile: [
         "deep_clean",
         "elixir_make.precompile"

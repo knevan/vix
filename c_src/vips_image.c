@@ -7,7 +7,7 @@
 #include "utils.h"
 #include "vips_image.h"
 
-const int MAX_HEADER_NAME_LENGTH = 100;
+#define MAX_HEADER_NAME_LENGTH 100
 
 static ERL_NIF_TERM vips_image_header_read_error(ErlNifEnv *env,
                                                  const char *name,
@@ -392,7 +392,7 @@ ERL_NIF_TERM nif_image_get_fields(ErlNifEnv *env, int argc,
   gchar **fields;
   ERL_NIF_TERM list;
   ERL_NIF_TERM bin;
-  ssize_t length;
+  size_t length;
   unsigned char *temp;
 
   start = enif_monotonic_time(ERL_NIF_USEC);
@@ -627,7 +627,7 @@ ERL_NIF_TERM nif_image_get_as_string(ErlNifEnv *env, int argc,
   GType type;
   char *value;
   ERL_NIF_TERM bin;
-  ssize_t length;
+  size_t length;
   unsigned char *temp;
 
   start = enif_monotonic_time(ERL_NIF_USEC);

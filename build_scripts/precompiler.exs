@@ -56,13 +56,23 @@ defmodule Vix.LibvipsPrecompiled do
 
       {"aarch64", "apple", "darwin"} ->
         {:ok, "darwin-arm64v8"}
+
+      {"x86_64", "windows", _} ->
+        {:ok, "win32-x64"}
+
+      {"aarch64", "windows", _} ->
+        {:ok, "win32-arm64v8"}
+
+      {"x86", "windows", _} ->
+        {:ok, "win32-ia32"}
     end
   end
 
   defp extract(path, priv_dir) do
     Logger.debug("Extracting to #{path}")
-    destination = to_charlist(Path.join(priv_dir, "precompiled_libvips"))
-    _ = File.rmdir(destination)
+    dest_path = Path.join(priv_dir, "precompiled_libvips")
+    File.rm_rf!(dest_path)
+    destination = to_charlist(dest_path)
 
     :ok = :erl_tar.extract(to_charlist(path), [{:cwd, destination}, :compressed])
 

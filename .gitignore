@@ -36,6 +36,9 @@ vix-*.tar
 /obj
 
 *.o
+*.obj
+*.lib
+*.exp
 
 # Bench
 /bench/_build/

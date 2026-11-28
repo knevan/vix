@@ -2,6 +2,11 @@
 #include <stdio.h>
 #include <vips/vips.h>
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
+
 #include "async.h"
 #include "cleanup.h"
 #include "utils.h"
@@ -17,7 +22,55 @@
 #include "vips_interpolate.h"
 #include "vips_operation.h"
 
+#ifdef _WIN32
+static HMODULE try_load_dll_from_rel(const wchar_t *base_dir,
+                                     const wchar_t *rel_path) {
+  wchar_t dll_path[MAX_PATH];
+  int written = _snwprintf(dll_path, MAX_PATH, L"%ls\\%ls", base_dir, rel_path);
+  if (written <= 0 || written >= MAX_PATH) {
+    return NULL;
+  }
+  return LoadLibraryExW(dll_path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+}
+
+/* Pre-load libvips-42.dll (delay-loaded via /DELAYLOAD) from priv/precompiled_libvips/lib
+ * or VIX_LIBVIPS_PREFIX before any Vips/GLib symbol is resolved. */
+static void load_windows_libvips_dll(void) {
+  HMODULE self = NULL;
+  wchar_t mod_path[MAX_PATH];
+
+  if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                             GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                         (LPCWSTR)&load_windows_libvips_dll, &self)) {
+    DWORD len = GetModuleFileNameW(self, mod_path, MAX_PATH);
+    if (len > 0 && len < MAX_PATH) {
+      wchar_t *last_sep = wcsrchr(mod_path, L'\\');
+      if (last_sep != NULL) {
+        *last_sep = L'\0';
+        if (try_load_dll_from_rel(
+                mod_path, L"precompiled_libvips\\lib\\libvips-42.dll") != NULL) {
+          return;
+        }
+      }
+    }
+  }
+
+  wchar_t prefix[MAX_PATH];
+  DWORD prefix_len = GetEnvironmentVariableW(L"VIX_LIBVIPS_PREFIX", prefix, MAX_PATH);
+  if (prefix_len > 0 && prefix_len < MAX_PATH) {
+    if (try_load_dll_from_rel(prefix, L"bin\\libvips-42.dll") != NULL) {
+      return;
+    }
+    try_load_dll_from_rel(prefix, L"lib\\libvips-42.dll");
+  }
+}
+#endif
+
 static int on_load(ErlNifEnv *env, void **priv, ERL_NIF_TERM load_info) {
+#ifdef _WIN32
+  load_windows_libvips_dll();
+#endif
+
   if (VIPS_INIT("vix")) {
     error("Failed to initialize Vips");
     return 1;
