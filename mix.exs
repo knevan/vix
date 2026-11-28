@@ -37,7 +37,7 @@ defmodule Vix.MixProject do
         "precompiled_libvips/lib/*.lib"
       ],
       make_precompiler_nif_versions: [
-        versions: ["2.16", "2.17"]
+        versions: ["2.16", "2.17", "2.18"]
       ],
       make_force_build: make_force_build(),
       cc_precompiler: [
