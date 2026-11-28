@@ -249,6 +249,50 @@ jobs:
       - run: nix develop --command mix deps.get
       - run: nix develop --command mix test --trace
 
+  windows-precompiled-libvips:
+    runs-on: windows-latest
+    name: Test Windows Pre-compiled libvips - Elixir ${{matrix.elixir}} / OTP ${{matrix.otp}}
+    timeout-minutes: 30
+    env:
+      VIX_COMPILATION_MODE: PRECOMPILED_LIBVIPS
+    strategy:
+      matrix:
+        include:
+          - elixir: 1.18.x
+            otp: 27.x
+    steps:
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: ${{matrix.otp}}
+          elixir-version: ${{matrix.elixir}}
+
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Cache Dependencies
+        id: mix-cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            deps
+          key: ${{ runner.os }}-precompiled-libvips-${{ matrix.otp }}-${{ matrix.elixir }}-${{ hashFiles('mix.lock') }}
+
+      - name: Install Dependencies
+        if: steps.mix-cache.outputs.cache-hit != 'true'
+        run: mix deps.get
+
+      - run: mix test --trace
+
+      - name: Verify precompile archive build
+        shell: pwsh
+        run: |
+          $env:ELIXIR_MAKE_CACHE_DIR = "$PWD\cache"
+          New-Item -ItemType Directory -Force -Path $env:ELIXIR_MAKE_CACHE_DIR | Out-Null
+          mix precompile
+
   lint:
     runs-on: ubuntu-24.04
     name: Lint & Type Check

@@ -21,7 +21,7 @@ Blazing fast image processing for Elixir powered by [libvips](https://libvips.gi
 - **Memory Efficient**: Processes images in chunks, perfect for large files
 - **Streaming Support**: Read/write images without loading them fully into memory
 - **Rich Ecosystem**: Zero-copy integration with [Nx](https://hex.pm/packages/nx) and [eVision](https://hex.pm/packages/evision)
-- **Zero Setup**: Pre-built binaries for MacOS and Linux platforms included.
+- **Zero Setup**: Pre-built binaries for macOS, Linux, and Windows platforms included.
 - **Auto-updating API**: New libvips features automatically available
 - **Comprehensive Documentation**: [Type specifications and documentation](https://hexdocs.pm/vix/Vix.Vips.Operation.html) for 300+ operations
 
@@ -133,7 +133,9 @@ def deps do
 end
 ```
 
-That's it! Vix includes pre-built binaries for MacOS & Linux.
+That's it! Vix includes pre-built binaries for macOS, Linux, and Windows.
+
+> **Windows Note:** Pre-built binaries (`x86_64-windows-msvc`) require no C compiler. If compiling from source (`PRECOMPILED_LIBVIPS` or `PLATFORM_PROVIDED_LIBVIPS`), Visual Studio Build Tools (MSVC `cl.exe` + `nmake.exe`) are required.
 
 ## Advanced Setup
 

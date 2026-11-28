@@ -62,12 +62,22 @@ Current target mapping:
 | `armv7l-linux-gnueabihf` | `sharp-libvips-linux-armv6.tar.gz` |
 | `x86_64-apple-darwin` | `sharp-libvips-darwin-x64.tar.gz` |
 | `aarch64-apple-darwin` | `sharp-libvips-darwin-arm64v8.tar.gz` |
+| `x86_64-windows-msvc` | `sharp-libvips-win32-x64.tar.gz` |
+| `aarch64-windows-msvc` | `sharp-libvips-win32-arm64v8.tar.gz` |
+| `x86-windows-msvc` | `sharp-libvips-win32-ia32.tar.gz` |
 
 For precompiled POSIX builds, Vix links directly to `libvips-cpp`:
 
 ```text
 precompiled_libvips/lib/libvips-cpp.so.*
 precompiled_libvips/lib/libvips-cpp.*.dylib
+```
+
+For Windows (`MSVC`), Vix links against `precompiled_libvips/lib/libvips.lib` with `/DELAYLOAD:libvips-42.dll` and pre-loads `libvips-42.dll` during NIF `on_load` (`c_src/vix.c`) from `priv/precompiled_libvips/lib/` (or `VIX_LIBVIPS_PREFIX`). Building from source on Windows requires Visual Studio Build Tools (`cl.exe` and `nmake.exe`):
+
+```powershell
+$env:VIX_COMPILATION_MODE = "PRECOMPILED_LIBVIPS"
+mix test
 ```
 
 This is expected. The sharp-libvips package exports the libvips C ABI from

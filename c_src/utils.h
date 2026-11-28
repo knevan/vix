@@ -25,7 +25,10 @@
 #define elapsed_microseconds() 0
 #endif
 
-extern const guint VIX_LOG_LEVEL_ERROR;
+#define VIX_LOG_LEVEL_NONE 0u
+#define VIX_LOG_LEVEL_WARNING 1u
+#define VIX_LOG_LEVEL_ERROR 2u
+
 extern guint VIX_LOG_LEVEL;
 
 #define error(...)                                                             \
@@ -85,7 +88,7 @@ typedef struct _VixBinaryResource {
 
 extern ErlNifResourceType *VIX_BINARY_RT;
 
-extern int MAX_G_TYPE_NAME_LENGTH;
+#define MAX_G_TYPE_NAME_LENGTH 1024
 
 extern ERL_NIF_TERM ATOM_OK;
 

@@ -301,13 +301,13 @@ static VixResult get_int64(ErlNifEnv *env, GValue *gvalue) {
   ErlNifSInt64 int64_value;
 
   int64_value = g_value_get_int64(gvalue);
-  return vix_result(enif_make_int(env, int64_value));
+  return vix_result(enif_make_int64(env, int64_value));
 }
 
 static VixResult get_string_as_binary(ErlNifEnv *env, GValue *gvalue) {
   const gchar *str;
   ERL_NIF_TERM bin;
-  ssize_t length;
+  size_t length;
   unsigned char *temp;
   VixResult res;
 
@@ -330,7 +330,7 @@ static VixResult get_uint64(ErlNifEnv *env, GValue *gvalue) {
   ErlNifUInt64 uint64_value;
 
   uint64_value = g_value_get_uint64(gvalue);
-  return vix_result(enif_make_int(env, uint64_value));
+  return vix_result(enif_make_uint64(env, uint64_value));
 }
 
 static VixResult get_double(ErlNifEnv *env, GValue *gvalue) {
