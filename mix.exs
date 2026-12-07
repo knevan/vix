@@ -1,7 +1,7 @@
 defmodule Vix.MixProject do
   use Mix.Project
 
-  @version "0.44.0-win.1"
+  @version "0.44.1-win.1"
   @scm_url "https://github.com/knevan/vix"
   @valid_compilation_modes [
     "PRECOMPILED_NIF_AND_LIBVIPS",
