@@ -93,17 +93,21 @@ jobs:
           sudo meson install -C build
           sudo ldconfig -v
 
-      - name: Cache Dependencies
-        id: mix-cache
+      - name: Cache Mix dependencies
+        id: deps-cache
         uses: actions/cache@v5
         with:
-          path: |
-            deps
-            _build
-          key: ${{ runner.os }}-test-${{ matrix.otp }}-${{ matrix.elixir }}-${{ hashFiles('mix.lock') }}
+          path: deps
+          key: ${{ runner.os }}-mix-deps-${{ hashFiles('mix.lock') }}
+
+      - name: Cache compiled build
+        uses: actions/cache@v5
+        with:
+          path: _build
+          key: ${{ runner.os }}-build-test-${{ matrix.otp }}-${{ matrix.elixir }}-${{ env.VIPS_LATEST_TAG }}-${{ hashFiles('mix.lock') }}
 
       - name: Install Dependencies
-        if: steps.mix-cache.outputs.cache-hit != 'true'
+        if: steps.deps-cache.outputs.cache-hit != 'true'
         run: mix deps.get
       - run: mix test --trace
 
@@ -127,17 +131,16 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v5
 
-      - name: Cache Dependencies
-        id: mix-cache
+      - name: Cache Mix dependencies
+        id: deps-cache
         uses: actions/cache@v5
         with:
           # _build contains compiled files. So we should not cache them
-          path: |
-            deps
-          key: ${{ runner.os }}-precompiled-libvips-${{ matrix.otp }}-${{ matrix.elixir }}-${{ hashFiles('mix.lock') }}
+          path: deps
+          key: ${{ runner.os }}-mix-deps-${{ hashFiles('mix.lock') }}
 
       - name: Install Dependencies
-        if: steps.mix-cache.outputs.cache-hit != 'true'
+        if: steps.deps-cache.outputs.cache-hit != 'true'
         run: mix deps.get
 
       - run: mix test --trace
@@ -160,17 +163,16 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v5
 
-      - name: Cache Dependencies
-        id: mix-cache
+      - name: Cache Mix dependencies
+        id: deps-cache
         uses: actions/cache@v5
         with:
           # _build contains compiled files. So we should not cache them
-          path: |
-            deps
-          key: ${{ runner.os }}-precompiled-nif-${{ matrix.otp }}-${{ matrix.elixir }}-${{ hashFiles('mix.lock') }}
+          path: deps
+          key: ${{ runner.os }}-mix-deps-${{ hashFiles('mix.lock') }}
 
       - name: Install Dependencies
-        if: steps.mix-cache.outputs.cache-hit != 'true'
+        if: steps.deps-cache.outputs.cache-hit != 'true'
         run: mix deps.get
 
       - name: Remove Artifacts & Generate checksum.exs
@@ -263,7 +265,15 @@ jobs:
           elixir-version: ${{matrix.elixir}}
       - name: Checkout code
         uses: actions/checkout@v5
-      - run: mix deps.get
+      - name: Cache Mix dependencies
+        id: deps-cache
+        uses: actions/cache@v5
+        with:
+          path: deps
+          key: ${{ runner.os }}-mix-deps-${{ hashFiles('mix.lock') }}
+      - name: Install Dependencies
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        run: mix deps.get
       - run: mix test --trace
 
   windows-precompiled-libvips:
@@ -297,16 +307,15 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v5
 
-      - name: Cache Dependencies
-        id: mix-cache
+      - name: Cache Mix dependencies
+        id: deps-cache
         uses: actions/cache@v5
         with:
-          path: |
-            deps
-          key: ${{ runner.os }}-precompiled-libvips-${{ matrix.otp }}-${{ matrix.elixir }}-${{ hashFiles('mix.lock') }}
+          path: deps
+          key: ${{ runner.os }}-mix-deps-${{ hashFiles('mix.lock') }}
 
       - name: Install Dependencies
-        if: steps.mix-cache.outputs.cache-hit != 'true'
+        if: steps.deps-cache.outputs.cache-hit != 'true'
         run: mix deps.get
 
       - run: mix test --trace
@@ -336,21 +345,30 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v5
 
-      - name: Cache Dependencies
-        id: mix-cache
+      - name: Cache Mix dependencies
+        id: deps-cache
+        uses: actions/cache@v5
+        with:
+          path: deps
+          key: ${{ runner.os }}-mix-deps-${{ hashFiles('mix.lock') }}
+
+      - name: Cache Dialyzer PLTs & Lint Build
+        id: lint-cache
         uses: actions/cache@v5
         with:
           path: |
-            deps
             _build
             priv/plts
           key: ${{ runner.os }}-lint-${{ matrix.otp }}-${{ matrix.elixir }}-${{ hashFiles('mix.lock') }}
 
       - name: Install Dependencies
-        if: steps.mix-cache.outputs.cache-hit != 'true'
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        run: mix deps.get
+
+      - name: Build Dialyzer PLTs
+        if: steps.lint-cache.outputs.cache-hit != 'true'
         run: |
           mkdir -p priv/plts
-          mix deps.get
           mix dialyzer --plt
 
       - run: mix clean && mix deep_clean
@@ -359,3 +377,66 @@ jobs:
       - run: mix format --check-formatted
       - run: mix credo --strict
       - run: mix dialyzer --format github
+
+  cache-cleanup:
+    runs-on: ubuntu-24.04
+    name: Cleanup Stale Caches
+    needs:
+      - linux
+      - linux-precompiled-libvips
+      - linux-precompiled
+      - macos-precompiled-libvips
+      - windows-precompiled-libvips
+      - lint
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && (needs.linux.result == 'success' || needs.lint.result == 'success') }}
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Prune superseded and stale caches for this ref
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          gh cache list --repo "$REPO" --ref "$REF" --limit 200 --json id,key,createdAt,lastAccessedAt > caches.json
+
+          # Keep only the newest cache for versioned single-slot prefixes
+          for prefix in "Linux-vips-" "Linux-mix-deps-" "macOS-mix-deps-" "Windows-mix-deps-"; do
+            jq -r --arg p "$prefix" '
+              [ .[] | select(.key | startswith($p)) ]
+              | sort_by(.createdAt)
+              | reverse
+              | .[1:]
+              | .[].id
+            ' caches.json | while read -r cache_id; do
+              if [ -n "$cache_id" ]; then
+                echo "Deleting superseded cache ($prefix, ID: $cache_id)"
+                gh cache delete "$cache_id" --repo "$REPO" || true
+              fi
+            done
+          done
+
+          # Prune matrix/legacy caches not accessed in the last 6 hours
+          CUTOFF_DATE=$(date -u -d "6 hours ago" +"%Y-%m-%dT%H:%M:%SZ")
+          jq -r --arg cutoff "$CUTOFF_DATE" '
+            .[]
+            | select(
+                (.key | startswith("Linux-build-test-"))
+                or (.key | startswith("Linux-lint-"))
+                or (.key | startswith("Linux-test-"))
+                or (.key | startswith("Linux-precompiled-libvips-"))
+                or (.key | startswith("Linux-precompiled-nif-"))
+                or (.key | startswith("Windows-precompiled-libvips-"))
+              )
+            | select(.lastAccessedAt < $cutoff)
+            | .id
+          ' caches.json | while read -r cache_id; do
+            if [ -n "$cache_id" ]; then
+              echo "Deleting stale cache (ID: $cache_id)"
+              gh cache delete "$cache_id" --repo "$REPO" || true
+            fi
+          done
+
+          rm -f caches.json
