@@ -5,116 +5,142 @@
 #include <stdbool.h>
 #include <vips/vips.h>
 
-static VipsArrayInt *erl_list_to_vips_int_array(ErlNifEnv *env,
-                                                ERL_NIF_TERM list,
-                                                unsigned int length,
-                                                int *array) {
-  ERL_NIF_TERM head, tail;
-  int value;
+#define STACK_ARRAY_SIZE 16
 
+VipsArrayInt *vix_erl_list_to_vips_int_array(ErlNifEnv *env,
+                                             ERL_NIF_TERM list) {
+  unsigned int length;
+  int stack_buf[STACK_ARRAY_SIZE];
+  int *array;
+  ERL_NIF_TERM head, tail;
+  VipsArrayInt *vips_array = NULL;
+
+  if (!enif_get_list_length(env, list, &length)) {
+    error("Failed to get list length");
+    return NULL;
+  }
+
+  array = length <= STACK_ARRAY_SIZE ? stack_buf : g_new(int, length);
   tail = list;
 
   for (unsigned int i = 0; i < length; i++) {
     if (!enif_get_list_cell(env, tail, &head, &tail)) {
       error("Failed to get list entry");
-      return NULL;
+      goto cleanup;
     }
 
-    if (!enif_get_int(env, head, &value)) {
+    if (!enif_get_int(env, head, &array[i])) {
       error("Failed to get int");
-      return NULL;
+      goto cleanup;
     }
-
-    array[i] = value;
   }
 
-  return vips_array_int_new(array, length);
+  vips_array = vips_array_int_new(array, length);
+
+cleanup:
+  if (array != stack_buf)
+    g_free(array);
+
+  return vips_array;
 }
 
-static VipsArrayDouble *erl_list_to_vips_double_array(ErlNifEnv *env,
-                                                      ERL_NIF_TERM list,
-                                                      unsigned int length,
-                                                      double *array) {
+VipsArrayDouble *vix_erl_list_to_vips_double_array(ErlNifEnv *env,
+                                                   ERL_NIF_TERM list) {
+  unsigned int length;
+  double stack_buf[STACK_ARRAY_SIZE];
+  double *array;
   ERL_NIF_TERM head, tail;
-  double value;
+  VipsArrayDouble *vips_array = NULL;
 
+  if (!enif_get_list_length(env, list, &length)) {
+    error("Failed to get list length");
+    return NULL;
+  }
+
+  array = length <= STACK_ARRAY_SIZE ? stack_buf : g_new(double, length);
   tail = list;
 
   for (unsigned int i = 0; i < length; i++) {
     if (!enif_get_list_cell(env, tail, &head, &tail)) {
       error("Failed to get list entry");
-      return NULL;
+      goto cleanup;
     }
 
-    if (!enif_get_double(env, head, &value)) {
+    if (!enif_get_double(env, head, &array[i])) {
       error("Failed to get double");
-      return NULL;
+      goto cleanup;
     }
-
-    array[i] = value;
   }
 
-  return vips_array_double_new(array, length);
+  vips_array = vips_array_double_new(array, length);
+
+cleanup:
+  if (array != stack_buf)
+    g_free(array);
+
+  return vips_array;
 }
 
-static VipsArrayImage *erl_list_to_vips_image_array(ErlNifEnv *env,
-                                                    ERL_NIF_TERM list,
-                                                    unsigned int length,
-                                                    VipsImage **array) {
+VipsArrayImage *vix_erl_list_to_vips_image_array(ErlNifEnv *env,
+                                                 ERL_NIF_TERM list) {
+  unsigned int length;
+  VipsImage *stack_buf[STACK_ARRAY_SIZE];
+  VipsImage **array;
   ERL_NIF_TERM head, tail;
-  VipsImage *img;
+  VipsArrayImage *vips_array = NULL;
 
+  if (!enif_get_list_length(env, list, &length)) {
+    error("Failed to get list length");
+    return NULL;
+  }
+
+  array = length <= STACK_ARRAY_SIZE ? stack_buf : g_new(VipsImage *, length);
   tail = list;
 
   for (unsigned int i = 0; i < length; i++) {
     if (!enif_get_list_cell(env, tail, &head, &tail)) {
       error("Failed to get list entry");
-      return NULL;
+      goto cleanup;
     }
 
-    if (!erl_term_to_g_object(env, head, (GObject **)&img)) {
+    if (!erl_term_to_g_object(env, head, (GObject **)&array[i])) {
       error("failed to get VipsImage");
-      return NULL;
+      goto cleanup;
     }
-
-    array[i] = img;
   }
 
-  return vips_array_image_new(array, length);
+  vips_array = vips_array_image_new(array, length);
+
+cleanup:
+  if (array != stack_buf)
+    g_free(array);
+
+  return vips_array;
 }
 
 ERL_NIF_TERM nif_int_array(ErlNifEnv *env, int argc,
                            const ERL_NIF_TERM argv[]) {
-
   ASSERT_ARGC(argc, 1);
 
   GBoxedResource *boxed_r;
-  unsigned int len;
-  int *array;
   VipsArrayInt *vips_array;
   ERL_NIF_TERM ret;
   ErlNifTime start;
 
   start = enif_monotonic_time(ERL_NIF_USEC);
 
-  if (!enif_get_list_length(env, argv[0], &len)) {
-    error("Failed to get list length");
+  vips_array = vix_erl_list_to_vips_int_array(env, argv[0]);
+  if (!vips_array) {
     ret = enif_make_badarg(env);
     goto exit;
   }
 
-  array = g_new(int, len);
-
   boxed_r = enif_alloc_resource(G_BOXED_RT, sizeof(GBoxedResource));
-  vips_array = erl_list_to_vips_int_array(env, argv[0], len, array);
-
   boxed_r->boxed_type = VIPS_TYPE_ARRAY_INT;
   boxed_r->boxed_ptr = vips_array;
 
   ret = enif_make_resource(env, boxed_r);
   enif_release_resource(boxed_r);
-
-  g_free(array);
 
 exit:
   notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
@@ -126,32 +152,24 @@ ERL_NIF_TERM nif_double_array(ErlNifEnv *env, int argc,
   ASSERT_ARGC(argc, 1);
 
   GBoxedResource *boxed_r;
-  unsigned int len;
-  double *array;
   VipsArrayDouble *vips_array;
   ERL_NIF_TERM ret;
   ErlNifTime start;
 
   start = enif_monotonic_time(ERL_NIF_USEC);
 
-  if (!enif_get_list_length(env, argv[0], &len)) {
-    error("Failed to get list length");
+  vips_array = vix_erl_list_to_vips_double_array(env, argv[0]);
+  if (!vips_array) {
     ret = enif_make_badarg(env);
     goto exit;
   }
 
-  array = g_new(double, len);
-
   boxed_r = enif_alloc_resource(G_BOXED_RT, sizeof(GBoxedResource));
-  vips_array = erl_list_to_vips_double_array(env, argv[0], len, array);
-
   boxed_r->boxed_type = VIPS_TYPE_ARRAY_DOUBLE;
   boxed_r->boxed_ptr = vips_array;
 
   ret = enif_make_resource(env, boxed_r);
   enif_release_resource(boxed_r);
-
-  g_free(array);
 
 exit:
   notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
@@ -163,32 +181,24 @@ ERL_NIF_TERM nif_image_array(ErlNifEnv *env, int argc,
   ASSERT_ARGC(argc, 1);
 
   GBoxedResource *boxed_r;
-  unsigned int len;
-  VipsImage **array;
   VipsArrayImage *vips_array;
   ERL_NIF_TERM ret;
   ErlNifTime start;
 
   start = enif_monotonic_time(ERL_NIF_USEC);
 
-  if (!enif_get_list_length(env, argv[0], &len)) {
-    error("Failed to get list length");
+  vips_array = vix_erl_list_to_vips_image_array(env, argv[0]);
+  if (!vips_array) {
     ret = enif_make_badarg(env);
     goto exit;
   }
 
-  array = g_new(VipsImage *, len);
-
   boxed_r = enif_alloc_resource(G_BOXED_RT, sizeof(GBoxedResource));
-  vips_array = erl_list_to_vips_image_array(env, argv[0], len, array);
-
   boxed_r->boxed_type = VIPS_TYPE_ARRAY_IMAGE;
   boxed_r->boxed_ptr = vips_array;
 
   ret = enif_make_resource(env, boxed_r);
   enif_release_resource(boxed_r);
-
-  g_free(array);
 
 exit:
   notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));

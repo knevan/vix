@@ -65,6 +65,7 @@ ERL_NIF_TERM nif_image_new_from_image(ErlNifEnv *env, int argc,
   VipsImage *copy;
   ErlNifTime start;
   ERL_NIF_TERM list, head;
+  double stack_buf[16];
   double *array;
   guint size;
   ERL_NIF_TERM ret;
@@ -84,7 +85,7 @@ ERL_NIF_TERM nif_image_new_from_image(ErlNifEnv *env, int argc,
     goto exit;
   }
 
-  array = g_new(double, size);
+  array = size <= 16 ? stack_buf : g_new(double, size);
 
   for (guint i = 0; i < size; i++) {
     if (!enif_get_list_cell(env, list, &head, &list)) {
@@ -110,7 +111,8 @@ ERL_NIF_TERM nif_image_new_from_image(ErlNifEnv *env, int argc,
   ret = make_ok(env, g_object_to_erl_term(env, (GObject *)copy));
 
 free_and_exit:
-  g_free(array);
+  if (array != stack_buf)
+    g_free(array);
 
 exit:
   notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
@@ -1076,4 +1078,132 @@ exit_free_temps:
 exit:
   notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
   return ret;
+}
+
+static ERL_NIF_TERM get_optional_header(ErlNifEnv *env, VipsImage *image,
+                                        const char *name) {
+  GValue gvalue = {0};
+  VixResult res;
+
+  if (vips_image_get_typeof(image, name) == 0)
+    return ATOM_NIL;
+
+  if (vips_image_get(image, name, &gvalue)) {
+    g_value_unset(&gvalue);
+    vips_error_clear();
+    return ATOM_NIL;
+  }
+
+  res = g_value_to_erl_term(env, gvalue);
+  return res.is_success ? res.result : ATOM_NIL;
+}
+
+ERL_NIF_TERM nif_image_width(ErlNifEnv *env, int argc,
+                             const ERL_NIF_TERM argv[]) {
+  ASSERT_ARGC(argc, 1);
+  VipsImage *image;
+
+  if (!erl_term_to_g_object(env, argv[0], (GObject **)&image))
+    return make_error(env, "Failed to get VipsImage");
+
+  return make_ok(env, enif_make_int(env, vips_image_get_width(image)));
+}
+
+ERL_NIF_TERM nif_image_height(ErlNifEnv *env, int argc,
+                              const ERL_NIF_TERM argv[]) {
+  ASSERT_ARGC(argc, 1);
+  VipsImage *image;
+
+  if (!erl_term_to_g_object(env, argv[0], (GObject **)&image))
+    return make_error(env, "Failed to get VipsImage");
+
+  return make_ok(env, enif_make_int(env, vips_image_get_height(image)));
+}
+
+ERL_NIF_TERM nif_image_bands(ErlNifEnv *env, int argc,
+                             const ERL_NIF_TERM argv[]) {
+  ASSERT_ARGC(argc, 1);
+  VipsImage *image;
+
+  if (!erl_term_to_g_object(env, argv[0], (GObject **)&image))
+    return make_error(env, "Failed to get VipsImage");
+
+  return make_ok(env, enif_make_int(env, vips_image_get_bands(image)));
+}
+
+ERL_NIF_TERM nif_image_shape(ErlNifEnv *env, int argc,
+                             const ERL_NIF_TERM argv[]) {
+  ASSERT_ARGC(argc, 1);
+  VipsImage *image;
+
+  if (!erl_term_to_g_object(env, argv[0], (GObject **)&image))
+    return make_error(env, "Failed to get VipsImage");
+
+  return make_ok(
+      env, enif_make_tuple3(env, enif_make_int(env, vips_image_get_width(image)),
+                            enif_make_int(env, vips_image_get_height(image)),
+                            enif_make_int(env, vips_image_get_bands(image))));
+}
+
+ERL_NIF_TERM nif_image_format(ErlNifEnv *env, int argc,
+                              const ERL_NIF_TERM argv[]) {
+  ASSERT_ARGC(argc, 1);
+  VipsImage *image;
+
+  if (!erl_term_to_g_object(env, argv[0], (GObject **)&image))
+    return make_error(env, "Failed to get VipsImage");
+
+  return make_ok(env, enif_make_int(env, vips_image_get_format(image)));
+}
+
+ERL_NIF_TERM nif_image_interpretation(ErlNifEnv *env, int argc,
+                                      const ERL_NIF_TERM argv[]) {
+  ASSERT_ARGC(argc, 1);
+  VipsImage *image;
+
+  if (!erl_term_to_g_object(env, argv[0], (GObject **)&image))
+    return make_error(env, "Failed to get VipsImage");
+
+  return make_ok(env, enif_make_int(env, vips_image_get_interpretation(image)));
+}
+
+ERL_NIF_TERM nif_image_coding(ErlNifEnv *env, int argc,
+                              const ERL_NIF_TERM argv[]) {
+  ASSERT_ARGC(argc, 1);
+  VipsImage *image;
+
+  if (!erl_term_to_g_object(env, argv[0], (GObject **)&image))
+    return make_error(env, "Failed to get VipsImage");
+
+  return make_ok(env, enif_make_int(env, vips_image_get_coding(image)));
+}
+
+ERL_NIF_TERM nif_image_headers(ErlNifEnv *env, int argc,
+                               const ERL_NIF_TERM argv[]) {
+  ASSERT_ARGC(argc, 1);
+  VipsImage *image;
+  ERL_NIF_TERM values[17];
+
+  if (!erl_term_to_g_object(env, argv[0], (GObject **)&image))
+    return make_error(env, "Failed to get VipsImage");
+
+  values[0] = enif_make_int(env, vips_image_get_width(image));
+  values[1] = enif_make_int(env, vips_image_get_height(image));
+  values[2] = enif_make_int(env, vips_image_get_bands(image));
+  values[3] = enif_make_double(env, vips_image_get_xres(image));
+  values[4] = enif_make_double(env, vips_image_get_yres(image));
+  values[5] = enif_make_int(env, vips_image_get_xoffset(image));
+  values[6] = enif_make_int(env, vips_image_get_yoffset(image));
+  values[7] = get_optional_header(env, image, "filename");
+  values[8] = get_optional_header(env, image, "mode");
+  values[9] = get_optional_header(env, image, "scale");
+  values[10] = get_optional_header(env, image, "offset");
+  values[11] = get_optional_header(env, image, "page-height");
+  values[12] = get_optional_header(env, image, "n-pages");
+  values[13] = get_optional_header(env, image, "orientation");
+  values[14] = enif_make_int(env, vips_image_get_interpretation(image));
+  values[15] = enif_make_int(env, vips_image_get_coding(image));
+  values[16] = enif_make_int(env, vips_image_get_format(image));
+
+  return make_ok(env, enif_make_tuple_from_array(env, values, 17));
 }

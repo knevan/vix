@@ -1,6 +1,7 @@
 #include <glib-object.h>
 
 #include "../utils.h"
+#include "../vips_boxed.h"
 
 #include "g_boxed.h"
 #include "g_object.h"
@@ -37,26 +38,21 @@ static VixResult set_flags(ErlNifEnv *env, ERL_NIF_TERM term, GValue *gvalue) {
 
 static VixResult set_boolean(ErlNifEnv *env, ERL_NIF_TERM term,
                              GValue *gvalue) {
-  char atom[10] = {0};
-  bool boolean_value;
   VixResult res;
 
-  if (enif_get_atom(env, term, atom, 9, ERL_NIF_LATIN1) < 1) {
+  if (enif_is_identical(term, ATOM_TRUE)) {
+    g_value_set_boolean(gvalue, true);
+  } else if (enif_is_identical(term, ATOM_FALSE)) {
+    g_value_set_boolean(gvalue, false);
+  } else if (!enif_is_atom(env, term)) {
     SET_ERROR_RESULT(env, "failed to get atom", res);
     return res;
-  }
-
-  if (strcmp(atom, "true") == 0) {
-    boolean_value = true;
-  } else if (strcmp(atom, "false") == 0) {
-    boolean_value = false;
   } else {
     SET_ERROR_RESULT(env, "invalid atom value, value must be :true or :false",
                      res);
     return res;
   }
 
-  g_value_set_boolean(gvalue, boolean_value);
   SET_VIX_RESULT(res, ATOM_OK);
   return res;
 }
@@ -150,6 +146,27 @@ static VixResult set_boxed(ErlNifEnv *env, ERL_NIF_TERM term, GValue *gvalue) {
   gpointer ptr = NULL;
   VixResult res;
 
+  if (enif_is_list(env, term)) {
+    GType type = G_VALUE_TYPE(gvalue);
+
+    if (type == VIPS_TYPE_ARRAY_DOUBLE) {
+      ptr = vix_erl_list_to_vips_double_array(env, term);
+    } else if (type == VIPS_TYPE_ARRAY_INT) {
+      ptr = vix_erl_list_to_vips_int_array(env, term);
+    } else if (type == VIPS_TYPE_ARRAY_IMAGE) {
+      ptr = vix_erl_list_to_vips_image_array(env, term);
+    }
+
+    if (ptr != NULL) {
+      g_value_take_boxed(gvalue, ptr);
+      SET_VIX_RESULT(res, ATOM_OK);
+      return res;
+    }
+
+    SET_ERROR_RESULT(env, "failed to get boxed array from erl list", res);
+    return res;
+  }
+
   if (!erl_term_to_g_boxed(env, term, &ptr)) {
     SET_ERROR_RESULT(env, "failed to get boxed pointer from erl term", res);
     return res;
@@ -178,32 +195,34 @@ static VixResult set_g_object(ErlNifEnv *env, ERL_NIF_TERM term,
 VixResult set_g_value_from_erl_term(ErlNifEnv *env, GParamSpec *pspec,
                                     ERL_NIF_TERM term, GValue *gvalue) {
   VixResult res;
+  GType value_type = G_PARAM_SPEC_VALUE_TYPE(pspec);
 
-  g_value_init(gvalue, G_PARAM_SPEC_VALUE_TYPE(pspec));
+  g_value_init(gvalue, value_type);
 
-  if (vix_param_spec_is_enum(pspec))
+  switch (G_TYPE_FUNDAMENTAL(value_type)) {
+  case G_TYPE_ENUM:
     return set_enum(env, term, gvalue);
-  else if (vix_param_spec_is_boolean(pspec))
+  case G_TYPE_BOOLEAN:
     return set_boolean(env, term, gvalue);
-  else if (vix_param_spec_is_uint64(pspec))
+  case G_TYPE_UINT64:
     return set_uint64(env, term, gvalue);
-  else if (vix_param_spec_is_double(pspec))
+  case G_TYPE_DOUBLE:
     return set_double(env, term, gvalue);
-  else if (vix_param_spec_is_int(pspec))
+  case G_TYPE_INT:
     return set_int(env, term, gvalue);
-  else if (vix_param_spec_is_uint(pspec))
+  case G_TYPE_UINT:
     return set_uint(env, term, gvalue);
-  else if (vix_param_spec_is_int64(pspec))
+  case G_TYPE_INT64:
     return set_int64(env, term, gvalue);
-  else if (vix_param_spec_is_string(pspec))
+  case G_TYPE_STRING:
     return set_string(env, term, gvalue);
-  else if (vix_param_spec_is_boxed(pspec))
+  case G_TYPE_BOXED:
     return set_boxed(env, term, gvalue);
-  else if (vix_param_spec_is_object(pspec))
+  case G_TYPE_OBJECT:
     return set_g_object(env, term, gvalue);
-  else if (vix_param_spec_is_flags(pspec))
+  case G_TYPE_FLAGS:
     return set_flags(env, term, gvalue);
-  else {
+  default:
     SET_ERROR_RESULT(env, "unknown pspec", res);
     return res;
   }
@@ -388,34 +407,49 @@ VixResult get_erl_term_from_g_object_property(ErlNifEnv *env, GObject *obj,
                                               GParamSpec *pspec) {
   GValue gvalue = {0};
   VixResult res;
+  GType value_type = G_PARAM_SPEC_VALUE_TYPE(pspec);
 
-  g_value_init(&gvalue, G_PARAM_SPEC_VALUE_TYPE(pspec));
+  g_value_init(&gvalue, value_type);
   g_object_get_property(obj, name, &gvalue);
 
-  if (vix_param_spec_is_enum(pspec))
+  switch (G_TYPE_FUNDAMENTAL(value_type)) {
+  case G_TYPE_ENUM:
     res = get_enum(env, &gvalue);
-  else if (vix_param_spec_is_boolean(pspec))
+    break;
+  case G_TYPE_BOOLEAN:
     res = get_boolean(env, &gvalue);
-  else if (vix_param_spec_is_uint64(pspec))
+    break;
+  case G_TYPE_UINT64:
     res = get_uint64(env, &gvalue);
-  else if (vix_param_spec_is_double(pspec))
+    break;
+  case G_TYPE_DOUBLE:
     res = get_double(env, &gvalue);
-  else if (vix_param_spec_is_int(pspec))
+    break;
+  case G_TYPE_INT:
     res = get_int(env, &gvalue);
-  else if (vix_param_spec_is_uint(pspec))
+    break;
+  case G_TYPE_UINT:
     res = get_uint(env, &gvalue);
-  else if (vix_param_spec_is_int64(pspec))
+    break;
+  case G_TYPE_INT64:
     res = get_int64(env, &gvalue);
-  else if (vix_param_spec_is_string(pspec))
+    break;
+  case G_TYPE_STRING:
     res = get_string_as_binary(env, &gvalue);
-  else if (vix_param_spec_is_boxed(pspec))
+    break;
+  case G_TYPE_BOXED:
     res = get_boxed(env, &gvalue);
-  else if (vix_param_spec_is_object(pspec))
+    break;
+  case G_TYPE_OBJECT:
     res = get_g_object(env, &gvalue);
-  else if (vix_param_spec_is_flags(pspec))
+    break;
+  case G_TYPE_FLAGS:
     res = get_flags(env, &gvalue);
-  else
+    break;
+  default:
     SET_ERROR_RESULT(env, "unknown pspec", res);
+    break;
+  }
 
   g_value_unset(&gvalue);
   return res;
@@ -429,30 +463,44 @@ VixResult g_value_to_erl_term(ErlNifEnv *env, GValue gvalue) {
 
   debug("G_VALUE_TYPE: %s", g_type_name(type));
 
-  if (type == G_TYPE_BOOLEAN)
+  switch (G_TYPE_FUNDAMENTAL(type)) {
+  case G_TYPE_BOOLEAN:
     res = get_boolean(env, &gvalue);
-  else if (type == G_TYPE_UINT64)
+    break;
+  case G_TYPE_UINT64:
     res = get_uint64(env, &gvalue);
-  else if (type == G_TYPE_DOUBLE)
+    break;
+  case G_TYPE_DOUBLE:
     res = get_double(env, &gvalue);
-  else if (type == G_TYPE_INT)
+    break;
+  case G_TYPE_INT:
     res = get_int(env, &gvalue);
-  else if (type == G_TYPE_UINT)
+    break;
+  case G_TYPE_UINT:
     res = get_uint(env, &gvalue);
-  else if (type == G_TYPE_INT64)
+    break;
+  case G_TYPE_INT64:
     res = get_int64(env, &gvalue);
-  else if (type == G_TYPE_STRING)
+    break;
+  case G_TYPE_STRING:
     res = get_string_as_binary(env, &gvalue);
-  else if (G_TYPE_IS_BOXED(type))
+    break;
+  case G_TYPE_BOXED:
     res = get_boxed(env, &gvalue);
-  else if (G_TYPE_IS_ENUM(type))
+    break;
+  case G_TYPE_ENUM:
     res = get_enum_as_atom(env, &gvalue);
-  else if (G_TYPE_IS_OBJECT(type))
+    break;
+  case G_TYPE_OBJECT:
     res = get_g_object(env, &gvalue);
-  else if (G_TYPE_IS_FLAGS(type))
+    break;
+  case G_TYPE_FLAGS:
     res = get_flags_as_atoms(env, &gvalue);
-  else
+    break;
+  default:
     SET_ERROR_RESULT(env, "specified GValue type is not supported", res);
+    break;
+  }
 
   g_value_unset(&gvalue);
   return res;
@@ -466,29 +514,30 @@ VixResult erl_term_to_g_value(ErlNifEnv *env, GType type, ERL_NIF_TERM term,
 
   g_value_init(gvalue, type);
 
-  if (type == G_TYPE_BOOLEAN)
+  switch (G_TYPE_FUNDAMENTAL(type)) {
+  case G_TYPE_BOOLEAN:
     return set_boolean(env, term, gvalue);
-  else if (type == G_TYPE_UINT64)
+  case G_TYPE_UINT64:
     return set_uint64(env, term, gvalue);
-  else if (type == G_TYPE_DOUBLE)
+  case G_TYPE_DOUBLE:
     return set_double(env, term, gvalue);
-  else if (type == G_TYPE_INT)
+  case G_TYPE_INT:
     return set_int(env, term, gvalue);
-  else if (type == G_TYPE_UINT)
+  case G_TYPE_UINT:
     return set_uint(env, term, gvalue);
-  else if (type == G_TYPE_INT64)
+  case G_TYPE_INT64:
     return set_int64(env, term, gvalue);
-  else if (type == G_TYPE_STRING)
+  case G_TYPE_STRING:
     return set_string(env, term, gvalue);
-  else if (G_TYPE_IS_BOXED(type))
+  case G_TYPE_BOXED:
     return set_boxed(env, term, gvalue);
-  else if (G_TYPE_IS_ENUM(type))
+  case G_TYPE_ENUM:
     return set_enum(env, term, gvalue);
-  else if (G_TYPE_IS_OBJECT(type))
+  case G_TYPE_OBJECT:
     return set_g_object(env, term, gvalue);
-  else if (G_TYPE_IS_FLAGS(type))
+  case G_TYPE_FLAGS:
     return set_flags(env, term, gvalue);
-  else {
+  default:
     SET_ERROR_RESULT(env, "specified GValue type is not supported", res);
     return res;
   }

@@ -112,7 +112,6 @@ static VixResult get_operation_properties(ErlNifEnv *env, VipsOperation *op) {
 
 static VixResult set_operation_properties(ErlNifEnv *env, VipsOperation *op,
                                           ERL_NIF_TERM list) {
-  guint length = 0;
   ERL_NIF_TERM head;
   VixResult res;
   const ERL_NIF_TERM *tup;
@@ -124,17 +123,12 @@ static VixResult set_operation_properties(ErlNifEnv *env, VipsOperation *op,
 
   GValue gvalue = {0};
 
-  if (!enif_get_list_length(env, list, &length)) {
+  if (!enif_is_list(env, list)) {
     SET_ERROR_RESULT(env, "failed to get param list length", res);
     return res;
   }
 
-  for (guint i = 0; i < length; i++) {
-    if (!enif_get_list_cell(env, list, &head, &list)) {
-      SET_ERROR_RESULT(env, "failed to get param list entry", res);
-      return res;
-    }
-
+  while (enif_get_list_cell(env, list, &head, &list)) {
     if (!enif_get_tuple(env, head, &count, &tup)) {
       SET_ERROR_RESULT(env, "failed to get param tuple", res);
       return res;
@@ -161,6 +155,11 @@ static VixResult set_operation_properties(ErlNifEnv *env, VipsOperation *op,
 
     g_object_set_property(G_OBJECT(op), name, &gvalue);
     g_value_unset(&gvalue);
+  }
+
+  if (!enif_is_empty_list(env, list)) {
+    SET_ERROR_RESULT(env, "failed to get param list entry", res);
+    return res;
   }
 
   SET_VIX_RESULT(res, list);

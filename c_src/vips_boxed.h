@@ -2,6 +2,16 @@
 #define VIX_VIPS_BOXED_H
 
 #include "erl_nif.h"
+#include <vips/vips.h>
+
+VipsArrayInt *vix_erl_list_to_vips_int_array(ErlNifEnv *env,
+                                             ERL_NIF_TERM list);
+
+VipsArrayDouble *vix_erl_list_to_vips_double_array(ErlNifEnv *env,
+                                                   ERL_NIF_TERM list);
+
+VipsArrayImage *vix_erl_list_to_vips_image_array(ErlNifEnv *env,
+                                                 ERL_NIF_TERM list);
 
 ERL_NIF_TERM nif_int_array(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]);
 

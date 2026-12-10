@@ -5,20 +5,9 @@ defmodule Vix.Vips.MutableOperation do
 
   import Vix.Vips.Operation.Helper
 
+  alias Vix.Vips.Image
   alias Vix.Vips.MutableImage
   alias Vix.Vips.Operation.Error
-  alias Vix.Vips.Operation.Helper
-
-  defp run_mutable_operation(name, %MutableImage{} = mutable_image, args, opts, spec) do
-    %{in_req_spec: [_image_spec | args_spec]} = spec
-    arg_terms = Helper.cast_arguments_to_nif_terms(args, opts, args_spec, spec.in_opt_spec)
-
-    operation = fn image ->
-      Helper.mutable_operation_call(name, image, arg_terms, spec)
-    end
-
-    MutableImage.run_operation(mutable_image, operation)
-  end
 
   # define typespec for enums
   Enum.map(vips_enum_list(), fn {name, enum} ->
@@ -42,7 +31,8 @@ defmodule Vix.Vips.MutableOperation do
     } = spec = operation_args_spec(name)
 
     # ensure only first param is mutable image
-    [%{type: "MutableVipsImage"} | remaining_args] = in_req_spec ++ in_opt_spec
+    [%{type: "MutableVipsImage", param_name: image_param_name} | remaining_args] =
+      in_req_spec ++ in_opt_spec
 
     if Enum.any?(remaining_args, &(&1.type == "MutableVipsImage")) do
       raise "Only first param can be MutableVipsImage"
@@ -57,6 +47,12 @@ defmodule Vix.Vips.MutableOperation do
         |> Macro.var(__MODULE__)
       end)
 
+    [_image_spec | rest_in_req_spec] = in_req_spec
+    [image_var | rest_req_params] = req_params
+    rest_req_terms_ast = required_input_terms_ast(rest_in_req_spec, rest_req_params)
+    nif_args_var = Macro.var(:nif_args, __MODULE__)
+    call_ast = nif_call_ast(name, nif_args_var, spec)
+
     @doc """
     #{prepare_doc(name, desc, in_req_spec, in_opt_spec, out_req_spec, out_opt_spec)}
     """
@@ -64,28 +60,34 @@ defmodule Vix.Vips.MutableOperation do
     if in_opt_spec == [] do
       # operations without optional arguments
       def unquote(func_name)(unquote_splicing(req_params)) do
-        [mutable_image | args] = unquote(req_params)
+        %MutableImage{} = mutable_image = unquote(image_var)
+        arg_terms = unquote(rest_req_terms_ast)
 
-        run_mutable_operation(
-          unquote(name),
-          mutable_image,
-          args,
-          [],
-          unquote(Macro.escape(spec))
-        )
+        MutableImage.run_operation(mutable_image, fn image ->
+          unquote(nif_args_var) = [
+            {unquote(image_param_name), Image.to_nif_term(image, nil)} | arg_terms
+          ]
+
+          unquote(call_ast)
+        end)
       end
     else
+      opt_map_ast = Macro.escape(spec.in_opt_atom_map)
+
       # operations with optional arguments
       def unquote(func_name)(unquote_splicing(req_params), optional \\ []) do
-        [mutable_image | args] = unquote(req_params)
+        %MutableImage{} = mutable_image = unquote(image_var)
 
-        run_mutable_operation(
-          unquote(name),
-          mutable_image,
-          args,
-          optional,
-          unquote(Macro.escape(spec))
-        )
+        arg_terms =
+          optional_to_nif_terms(optional, unquote(opt_map_ast), unquote(rest_req_terms_ast))
+
+        MutableImage.run_operation(mutable_image, fn image ->
+          unquote(nif_args_var) = [
+            {unquote(image_param_name), Image.to_nif_term(image, nil)} | arg_terms
+          ]
+
+          unquote(call_ast)
+        end)
       end
     end
 

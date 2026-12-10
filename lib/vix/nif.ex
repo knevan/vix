@@ -62,6 +62,30 @@ defmodule Vix.Nif do
   def nif_image_hasalpha(_vips_image),
     do: :erlang.nif_error(:nif_library_not_loaded)
 
+  def nif_image_width(_vips_image),
+    do: :erlang.nif_error(:nif_library_not_loaded)
+
+  def nif_image_height(_vips_image),
+    do: :erlang.nif_error(:nif_library_not_loaded)
+
+  def nif_image_bands(_vips_image),
+    do: :erlang.nif_error(:nif_library_not_loaded)
+
+  def nif_image_shape(_vips_image),
+    do: :erlang.nif_error(:nif_library_not_loaded)
+
+  def nif_image_format(_vips_image),
+    do: :erlang.nif_error(:nif_library_not_loaded)
+
+  def nif_image_interpretation(_vips_image),
+    do: :erlang.nif_error(:nif_library_not_loaded)
+
+  def nif_image_coding(_vips_image),
+    do: :erlang.nif_error(:nif_library_not_loaded)
+
+  def nif_image_headers(_vips_image),
+    do: :erlang.nif_error(:nif_library_not_loaded)
+
   def nif_source_new_from_binary(_binary),
     do: :erlang.nif_error(:nif_library_not_loaded)
 
