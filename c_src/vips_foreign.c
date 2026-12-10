@@ -43,16 +43,11 @@ ERL_NIF_TERM nif_foreign_find_save_buffer(ErlNifEnv *env, int argc,
                                           const ERL_NIF_TERM argv[]) {
   ASSERT_ARGC(argc, 1);
 
-  ErlNifTime start;
-  ERL_NIF_TERM ret;
   char suffix[VIPS_PATH_MAX];
   const char *name;
 
-  start = enif_monotonic_time(ERL_NIF_USEC);
-
   if (!get_binary(env, argv[0], suffix, VIPS_PATH_MAX)) {
-    ret = make_error(env, "Failed to get suffix");
-    goto exit;
+    return make_error(env, "Failed to get suffix");
   }
 
   name = vips_foreign_find_save_buffer(suffix);
@@ -60,31 +55,21 @@ ERL_NIF_TERM nif_foreign_find_save_buffer(ErlNifEnv *env, int argc,
   if (!name) {
     error("Failed to find save buffer. error: %s", vips_error_buffer());
     vips_error_clear();
-    ret = make_error(env, "Failed to find save buffer");
-    goto exit;
+    return make_error(env, "Failed to find save buffer");
   }
 
-  ret = make_ok(env, make_binary(env, name));
-
-exit:
-  notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
-  return ret;
+  return make_ok(env, make_binary(env, name));
 }
 
 ERL_NIF_TERM nif_foreign_find_load(ErlNifEnv *env, int argc,
                                    const ERL_NIF_TERM argv[]) {
   ASSERT_ARGC(argc, 1);
 
-  ErlNifTime start;
-  ERL_NIF_TERM ret;
   char filename[VIPS_PATH_MAX];
   const char *name;
 
-  start = enif_monotonic_time(ERL_NIF_USEC);
-
   if (!get_binary(env, argv[0], filename, VIPS_PATH_MAX)) {
-    ret = make_error(env, "Failed to get filename");
-    goto exit;
+    return make_error(env, "Failed to get filename");
   }
 
   name = vips_foreign_find_load(filename);
@@ -92,31 +77,21 @@ ERL_NIF_TERM nif_foreign_find_load(ErlNifEnv *env, int argc,
   if (!name) {
     error("Failed to find load. error: %s", vips_error_buffer());
     vips_error_clear();
-    ret = make_error(env, "Failed to find load");
-    goto exit;
+    return make_error(env, "Failed to find load");
   }
 
-  ret = make_ok(env, make_binary(env, name));
-
-exit:
-  notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
-  return ret;
+  return make_ok(env, make_binary(env, name));
 }
 
 ERL_NIF_TERM nif_foreign_find_save(ErlNifEnv *env, int argc,
                                    const ERL_NIF_TERM argv[]) {
   ASSERT_ARGC(argc, 1);
 
-  ErlNifTime start;
-  ERL_NIF_TERM ret;
   char filename[VIPS_PATH_MAX];
   const char *name;
 
-  start = enif_monotonic_time(ERL_NIF_USEC);
-
   if (!get_binary(env, argv[0], filename, VIPS_PATH_MAX)) {
-    ret = make_error(env, "Failed to get filename");
-    goto exit;
+    return make_error(env, "Failed to get filename");
   }
 
   name = vips_foreign_find_save(filename);
@@ -124,15 +99,10 @@ ERL_NIF_TERM nif_foreign_find_save(ErlNifEnv *env, int argc,
   if (!name) {
     error("Failed to find save. error: %s", vips_error_buffer());
     vips_error_clear();
-    ret = make_error(env, "Failed to find save");
-    goto exit;
+    return make_error(env, "Failed to find save");
   }
 
-  ret = make_ok(env, make_binary(env, name));
-
-exit:
-  notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
-  return ret;
+  return make_ok(env, make_binary(env, name));
 }
 
 ERL_NIF_TERM nif_foreign_find_load_source(ErlNifEnv *env, int argc,
@@ -172,16 +142,11 @@ ERL_NIF_TERM nif_foreign_find_save_target(ErlNifEnv *env, int argc,
                                           const ERL_NIF_TERM argv[]) {
   ASSERT_ARGC(argc, 1);
 
-  ErlNifTime start;
-  ERL_NIF_TERM ret;
   char suffix[VIPS_PATH_MAX];
   const char *name;
 
-  start = enif_monotonic_time(ERL_NIF_USEC);
-
   if (!get_binary(env, argv[0], suffix, VIPS_PATH_MAX)) {
-    ret = make_error(env, "Failed to get suffix");
-    goto exit;
+    return make_error(env, "Failed to get suffix");
   }
 
   name = vips_foreign_find_save_target(suffix);
@@ -190,15 +155,10 @@ ERL_NIF_TERM nif_foreign_find_save_target(ErlNifEnv *env, int argc,
     error("Failed to find saver for the target. error: %s",
           vips_error_buffer());
     vips_error_clear();
-    ret = make_error(env, "Failed to find saver for the target");
-    goto exit;
+    return make_error(env, "Failed to find saver for the target");
   }
 
-  ret = make_ok(env, make_binary(env, name));
-
-exit:
-  notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
-  return ret;
+  return make_ok(env, make_binary(env, name));
 }
 
 ERL_NIF_TERM nif_foreign_get_suffixes(ErlNifEnv *env, int argc,

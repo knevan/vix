@@ -171,10 +171,7 @@ ERL_NIF_TERM nif_vips_operation_call(ErlNifEnv *env, int argc,
   VixResult res;
   VipsOperation *op = NULL;
   VipsOperation *new_op;
-  ErlNifTime start;
   char op_name[200] = {0};
-
-  start = enif_monotonic_time(ERL_NIF_USEC);
 
   ASSERT_ARGC(argc, 2);
 
@@ -212,7 +209,6 @@ free_and_exit:
   g_object_unref(op);
 
 exit:
-  notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
   if (res.is_success)
     return make_ok(env, res.result);
   else
@@ -257,9 +253,6 @@ ERL_NIF_TERM nif_vips_operation_get_arguments(ErlNifEnv *env, int argc,
   char op_name[200] = {0};
   ArgumentCollector collector;
   ERL_NIF_TERM description, result;
-  ErlNifTime start;
-
-  start = enif_monotonic_time(ERL_NIF_USEC);
 
   if (!get_binary(env, argv[0], op_name, 200)) {
     result = raise_badarg(env, "operation name must be a valid string");
@@ -286,7 +279,6 @@ ERL_NIF_TERM nif_vips_operation_get_arguments(ErlNifEnv *env, int argc,
   g_object_unref(op);
 
 exit:
-  notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
   return result;
 }
 
@@ -345,9 +337,6 @@ ERL_NIF_TERM nif_vips_operation_list(ErlNifEnv *env, int argc,
   GType type;
   GTypeList type_list;
   ERL_NIF_TERM list, name;
-  ErlNifTime start;
-
-  start = enif_monotonic_time(ERL_NIF_USEC);
 
   type_list.types = g_new(GType, 1024);
   type_list.count = 0;
@@ -365,7 +354,6 @@ ERL_NIF_TERM nif_vips_operation_list(ErlNifEnv *env, int argc,
 
   g_free(type_list.types);
 
-  notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
   return list;
 }
 
@@ -380,10 +368,7 @@ ERL_NIF_TERM nif_vips_enum_list(ErlNifEnv *env, int argc,
   GEnumClass *enum_class;
   ERL_NIF_TERM enum_values, tuple, enum_atom, enum_int, enums, name;
   guint count = 0;
-  ErlNifTime start;
   const char *nick;
-
-  start = enif_monotonic_time(ERL_NIF_USEC);
 
   types = g_type_children(G_TYPE_ENUM, &count);
   enums = enif_make_list(env, 0);
@@ -417,7 +402,6 @@ ERL_NIF_TERM nif_vips_enum_list(ErlNifEnv *env, int argc,
 
   g_free(types);
 
-  notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
   return enums;
 }
 
@@ -432,10 +416,7 @@ ERL_NIF_TERM nif_vips_flag_list(ErlNifEnv *env, int argc,
   GFlagsClass *flag_class;
   ERL_NIF_TERM flag_values, tuple, flag_atom, flag_int, flags, name;
   guint count = 0;
-  ErlNifTime start;
   const char *nick;
-
-  start = enif_monotonic_time(ERL_NIF_USEC);
 
   types = g_type_children(G_TYPE_FLAGS, &count);
   flags = enif_make_list(env, 0);
@@ -469,7 +450,6 @@ ERL_NIF_TERM nif_vips_flag_list(ErlNifEnv *env, int argc,
 
   g_free(types);
 
-  notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
   return flags;
 }
 

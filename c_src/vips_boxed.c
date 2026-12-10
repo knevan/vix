@@ -222,14 +222,10 @@ ERL_NIF_TERM nif_vips_blob(ErlNifEnv *env, int argc,
   VipsBlob *vips_blob;
   ERL_NIF_TERM ret;
   ErlNifBinary bin;
-  ErlNifTime start;
-
-  start = enif_monotonic_time(ERL_NIF_USEC);
 
   if (!enif_inspect_binary(env, argv[0], &bin)) {
     error("failed to get binary from erl term");
-    ret = enif_make_badarg(env);
-    goto exit;
+    return enif_make_badarg(env);
   }
 
   if (bin.size > 64) {
@@ -240,8 +236,7 @@ ERL_NIF_TERM nif_vips_blob(ErlNifEnv *env, int argc,
     if (!enif_inspect_binary(bin_env, bin_term, &bin)) {
       enif_free_env(bin_env);
       error("failed to get binary from erl term");
-      ret = enif_make_badarg(env);
-      goto exit;
+      return enif_make_badarg(env);
     }
 
     vips_blob =
@@ -249,8 +244,7 @@ ERL_NIF_TERM nif_vips_blob(ErlNifEnv *env, int argc,
     if (!vips_blob) {
       enif_free_env(bin_env);
       error("failed to create vips blob");
-      ret = enif_make_badarg(env);
-      goto exit;
+      return enif_make_badarg(env);
     }
 
     VIPS_AREA(vips_blob)->client = bin_env;
@@ -265,8 +259,6 @@ ERL_NIF_TERM nif_vips_blob(ErlNifEnv *env, int argc,
   ret = enif_make_resource(env, boxed_r);
   enif_release_resource(boxed_r);
 
-exit:
-  notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
   return ret;
 }
 
@@ -474,10 +466,7 @@ ERL_NIF_TERM nif_vips_blob_to_erl_binary(ErlNifEnv *env, int argc,
   size_t length;
   const void *blob_data;
   unsigned char *erl_bin_data;
-  ErlNifTime start;
   VixResult res;
-
-  start = enif_monotonic_time(ERL_NIF_USEC);
 
   vips_blob_term = argv[0];
 
@@ -506,7 +495,6 @@ ERL_NIF_TERM nif_vips_blob_to_erl_binary(ErlNifEnv *env, int argc,
   SET_VIX_RESULT(res, bin_term);
 
 exit:
-  notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
   if (res.is_success)
     return make_ok(env, res.result);
   else

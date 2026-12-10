@@ -119,6 +119,9 @@ defmodule Vix.Nif do
   def nif_vips_operation_call(_vips_operation_name, _input),
     do: :erlang.nif_error(:nif_library_not_loaded)
 
+  def nif_vips_operation_call_cpu(_vips_operation_name, _input),
+    do: :erlang.nif_error(:nif_library_not_loaded)
+
   def nif_vips_operation_call_async(_ref, _vips_operation_name, _input),
     do: :erlang.nif_error(:nif_library_not_loaded)
 

@@ -145,15 +145,18 @@ void notify_consumed_timeslice(ErlNifEnv *env, ErlNifTime start,
                                ErlNifTime stop) {
   ErlNifTime pct;
 
-  // only scheduler threads have a timeslice
-  if (enif_thread_type() == ERL_NIF_THR_UNDEFINED)
+  // only normal scheduler threads have a timeslice
+  if (enif_thread_type() != ERL_NIF_THR_NORMAL_SCHEDULER)
+    return;
+
+  if (stop <= start)
     return;
 
   pct = (ErlNifTime)((stop - start) / 10);
+  if (pct == 0)
+    return;
   if (pct > 100)
     pct = 100;
-  else if (pct == 0)
-    pct = 1;
   enif_consume_timeslice(env, (int)pct);
 }
 

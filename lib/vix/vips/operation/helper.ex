@@ -209,8 +209,14 @@ defmodule Vix.Vips.Operation.Helper do
     required_input = Enum.sort_by(required_input, & &1.priority)
     required_output = Enum.sort_by(required_output, & &1.priority)
 
+    io_bound =
+      Enum.any?(required_input ++ optional_input, fn %{param_name: param_name} ->
+        param_name in ["filename", "input-profile", "output-profile", "profile"]
+      end)
+
     %{
       desc: desc,
+      io_bound: io_bound,
       in_req_spec: required_input,
       in_opt_spec: optional_input,
       out_req_spec: required_output,
@@ -443,9 +449,11 @@ defmodule Vix.Vips.Operation.Helper do
     end)
   end
 
-  def nif_call_ast(name, nif_args_var, %{out_req_spec: [], out_opt_spec: []}) do
+  def nif_call_ast(name, nif_args_var, %{out_req_spec: [], out_opt_spec: []} = spec) do
+    nif_fun = operation_nif_fun(spec)
+
     quote do
-      case Vix.Nif.nif_vips_operation_call(unquote(name), unquote(nif_args_var)) do
+      case Vix.Nif.unquote(nif_fun)(unquote(name), unquote(nif_args_var)) do
         {:ok, []} ->
           :ok
 
@@ -459,6 +467,7 @@ defmodule Vix.Vips.Operation.Helper do
   end
 
   def nif_call_ast(name, nif_args_var, %{out_req_spec: [single], out_opt_spec: []} = spec) do
+    nif_fun = operation_nif_fun(spec)
     out_mod = Type.module(single.type)
 
     out_expr =
@@ -469,7 +478,7 @@ defmodule Vix.Vips.Operation.Helper do
       end
 
     quote do
-      case Vix.Nif.nif_vips_operation_call(unquote(name), unquote(nif_args_var)) do
+      case Vix.Nif.unquote(nif_fun)(unquote(name), unquote(nif_args_var)) do
         {:ok, [{unquote(single.param_name), out_val}]} ->
           {:ok, unquote(out_expr)}
 
@@ -487,8 +496,10 @@ defmodule Vix.Vips.Operation.Helper do
   end
 
   def nif_call_ast(name, nif_args_var, spec) do
+    nif_fun = operation_nif_fun(spec)
+
     quote do
-      case Vix.Nif.nif_vips_operation_call(unquote(name), unquote(nif_args_var)) do
+      case Vix.Nif.unquote(nif_fun)(unquote(name), unquote(nif_args_var)) do
         {:ok, nif_out_args} ->
           Vix.Vips.Operation.Helper.fast_output_to_erl_terms(
             nif_out_args,
@@ -501,6 +512,9 @@ defmodule Vix.Vips.Operation.Helper do
       end
     end
   end
+
+  defp operation_nif_fun(%{io_bound: false}), do: :nif_vips_operation_call_cpu
+  defp operation_nif_fun(_spec), do: :nif_vips_operation_call
 
   defp build_operation_nif_args(args, opts, in_req, opt_map) do
     if length(args) != length(in_req) do
@@ -555,9 +569,16 @@ defmodule Vix.Vips.Operation.Helper do
   defp nif_operation_call(
          name,
          nif_args,
-         %{out_req_resolved: req_map, out_opt_resolved: opt_map}
+         %{out_req_resolved: req_map, out_opt_resolved: opt_map} = spec
        ) do
-    case Vix.Nif.nif_vips_operation_call(name, nif_args) do
+    res =
+      if Map.get(spec, :io_bound, true) do
+        Vix.Nif.nif_vips_operation_call(name, nif_args)
+      else
+        Vix.Nif.nif_vips_operation_call_cpu(name, nif_args)
+      end
+
+    case res do
       {:ok, nif_out_args} ->
         fast_output_to_erl_terms(nif_out_args, req_map, opt_map)
 

@@ -31,14 +31,9 @@ ERL_NIF_TERM nif_image_new_from_file(ErlNifEnv *env, int argc,
 
   char src[VIPS_PATH_MAX];
   VipsImage *image;
-  ErlNifTime start;
-  ERL_NIF_TERM ret;
-
-  start = enif_monotonic_time(ERL_NIF_USEC);
 
   if (!get_binary(env, argv[0], src, VIPS_PATH_MAX)) {
-    ret = raise_badarg(env, "Failed to get file name");
-    goto exit;
+    return raise_badarg(env, "Failed to get file name");
   }
 
   image = vips_image_new_from_file(src, NULL);
@@ -46,15 +41,10 @@ ERL_NIF_TERM nif_image_new_from_file(ErlNifEnv *env, int argc,
   if (!image) {
     error("Failed to read image. error: %s", vips_error_buffer());
     vips_error_clear();
-    ret = make_error(env, "Failed to read image");
-    goto exit;
+    return make_error(env, "Failed to read image");
   }
 
-  ret = make_ok(env, g_object_to_erl_term(env, (GObject *)image));
-
-exit:
-  notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
-  return ret;
+  return make_ok(env, g_object_to_erl_term(env, (GObject *)image));
 }
 
 ERL_NIF_TERM nif_image_new_from_image(ErlNifEnv *env, int argc,
@@ -138,14 +128,9 @@ ERL_NIF_TERM nif_image_copy_memory(ErlNifEnv *env, int argc,
 
   VipsImage *image;
   VipsImage *copy;
-  ErlNifTime start;
-  ERL_NIF_TERM ret;
-
-  start = enif_monotonic_time(ERL_NIF_USEC);
 
   if (!erl_term_to_g_object(env, argv[0], (GObject **)&image)) {
-    ret = make_error(env, "Failed to get VipsImage");
-    goto exit;
+    return make_error(env, "Failed to get VipsImage");
   }
 
   copy = vips_image_copy_memory(image);
@@ -153,15 +138,10 @@ ERL_NIF_TERM nif_image_copy_memory(ErlNifEnv *env, int argc,
   if (!copy) {
     error("Failed to memory copy image. error: %s", vips_error_buffer());
     vips_error_clear();
-    ret = make_error(env, "Failed to memory copy image");
-    goto exit;
+    return make_error(env, "Failed to memory copy image");
   }
 
-  ret = make_ok(env, g_object_to_erl_term(env, (GObject *)copy));
-
-exit:
-  notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
-  return ret;
+  return make_ok(env, g_object_to_erl_term(env, (GObject *)copy));
 }
 
 ERL_NIF_TERM nif_image_write_to_file(ErlNifEnv *env, int argc,
@@ -170,33 +150,22 @@ ERL_NIF_TERM nif_image_write_to_file(ErlNifEnv *env, int argc,
 
   char dst[VIPS_PATH_MAX];
   VipsImage *image;
-  ErlNifTime start;
-  ERL_NIF_TERM ret;
-
-  start = enif_monotonic_time(ERL_NIF_USEC);
 
   if (!erl_term_to_g_object(env, argv[0], (GObject **)&image)) {
-    ret = make_error(env, "Failed to get VipsImage");
-    goto exit;
+    return make_error(env, "Failed to get VipsImage");
   }
 
   if (!get_binary(env, argv[1], dst, VIPS_PATH_MAX)) {
-    ret = make_error(env, "Failed to get destination path");
-    goto exit;
+    return make_error(env, "Failed to get destination path");
   }
 
   if (vips_image_write_to_file(image, dst, NULL)) {
     error("Failed to write VipsImage to file. error: %s", vips_error_buffer());
     vips_error_clear();
-    ret = make_error(env, "Failed to write VipsImage to file");
-    goto exit;
+    return make_error(env, "Failed to write VipsImage to file");
   }
 
-  ret = ATOM_OK;
-
-exit:
-  notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
-  return ret;
+  return ATOM_OK;
 }
 
 ERL_NIF_TERM nif_image_write_to_buffer(ErlNifEnv *env, int argc,
@@ -205,31 +174,24 @@ ERL_NIF_TERM nif_image_write_to_buffer(ErlNifEnv *env, int argc,
 
   char suffix[VIPS_PATH_MAX];
   VipsImage *image;
-  ErlNifTime start;
-  ERL_NIF_TERM ret;
   ERL_NIF_TERM bin_term;
   void *temp;
   void *bin;
   size_t size;
 
-  start = enif_monotonic_time(ERL_NIF_USEC);
-
   if (!erl_term_to_g_object(env, argv[0], (GObject **)&image)) {
-    ret = make_error(env, "Failed to get VipsImage");
-    goto exit;
+    return make_error(env, "Failed to get VipsImage");
   }
 
   if (!get_binary(env, argv[1], suffix, VIPS_PATH_MAX)) {
-    ret = make_error(env, "Failed to get suffix");
-    goto exit;
+    return make_error(env, "Failed to get suffix");
   }
 
   if (vips_image_write_to_buffer(image, suffix, &temp, &size, NULL)) {
     error("Failed to write VipsImage to buffer. error: %s",
           vips_error_buffer());
     vips_error_clear();
-    ret = make_error(env, "Failed to write VipsImage to buffer");
-    goto exit;
+    return make_error(env, "Failed to write VipsImage to buffer");
   }
 
   if (size > 64) {
@@ -242,11 +204,7 @@ ERL_NIF_TERM nif_image_write_to_buffer(ErlNifEnv *env, int argc,
     g_free(temp);
   }
 
-  ret = make_ok(env, bin_term);
-
-exit:
-  notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
-  return ret;
+  return make_ok(env, bin_term);
 }
 
 ERL_NIF_TERM nif_image_new(ErlNifEnv *env, int argc,
@@ -254,25 +212,16 @@ ERL_NIF_TERM nif_image_new(ErlNifEnv *env, int argc,
   ASSERT_ARGC(argc, 0);
 
   VipsImage *image;
-  ErlNifTime start;
-  ERL_NIF_TERM ret;
-
-  start = enif_monotonic_time(ERL_NIF_USEC);
 
   image = vips_image_new();
 
   if (!image) {
     error("Failed to create VipsImage. error: %s", vips_error_buffer());
     vips_error_clear();
-    ret = make_error(env, "Failed create VipsImage");
-    goto exit;
+    return make_error(env, "Failed create VipsImage");
   }
 
-  ret = make_ok(env, g_object_to_erl_term(env, (GObject *)image));
-
-exit:
-  notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
-  return ret;
+  return make_ok(env, g_object_to_erl_term(env, (GObject *)image));
 }
 
 ERL_NIF_TERM nif_image_new_temp_file(ErlNifEnv *env, int argc,
@@ -281,14 +230,9 @@ ERL_NIF_TERM nif_image_new_temp_file(ErlNifEnv *env, int argc,
 
   char format[VIPS_PATH_MAX];
   VipsImage *image;
-  ErlNifTime start;
-  ERL_NIF_TERM ret;
-
-  start = enif_monotonic_time(ERL_NIF_USEC);
 
   if (!get_binary(env, argv[0], format, VIPS_PATH_MAX)) {
-    ret = raise_badarg(env, "Failed to get format");
-    goto exit;
+    return raise_badarg(env, "Failed to get format");
   }
 
   image = vips_image_new_temp_file(format);
@@ -296,15 +240,10 @@ ERL_NIF_TERM nif_image_new_temp_file(ErlNifEnv *env, int argc,
   if (!image) {
     error("Failed to create VipsImage. error: %s", vips_error_buffer());
     vips_error_clear();
-    ret = make_error(env, "Failed create VipsImage");
-    goto exit;
+    return make_error(env, "Failed create VipsImage");
   }
 
-  ret = make_ok(env, g_object_to_erl_term(env, (GObject *)image));
-
-exit:
-  notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
-  return ret;
+  return make_ok(env, g_object_to_erl_term(env, (GObject *)image));
 }
 
 ERL_NIF_TERM nif_image_new_matrix_from_array(ErlNifEnv *env, int argc,
@@ -679,25 +618,16 @@ ERL_NIF_TERM nif_image_hasalpha(ErlNifEnv *env, int argc,
   ASSERT_ARGC(argc, 1);
 
   VipsImage *image;
-  ErlNifTime start;
-  ERL_NIF_TERM ret;
-
-  start = enif_monotonic_time(ERL_NIF_USEC);
 
   if (!erl_term_to_g_object(env, argv[0], (GObject **)&image)) {
-    ret = make_error(env, "Failed to get VipsImage");
-    goto exit;
+    return make_error(env, "Failed to get VipsImage");
   }
 
   if (vips_image_hasalpha(image)) {
-    ret = make_ok(env, ATOM_TRUE);
+    return make_ok(env, ATOM_TRUE);
   } else {
-    ret = make_ok(env, ATOM_FALSE);
+    return make_ok(env, ATOM_FALSE);
   }
-
-exit:
-  notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
-  return ret;
 }
 
 ERL_NIF_TERM nif_image_new_from_binary(ErlNifEnv *env, int argc,
@@ -706,41 +636,33 @@ ERL_NIF_TERM nif_image_new_from_binary(ErlNifEnv *env, int argc,
 
   VipsImage *image;
   ERL_NIF_TERM ret, bin_term;
-  ErlNifTime start;
   ErlNifEnv *new_env;
   ErlNifBinary bin;
   int width, height, bands, band_format;
 
-  start = enif_monotonic_time(ERL_NIF_USEC);
-
   if (!enif_is_binary(env, argv[0])) {
     error("failed to get binary from erl term");
-    ret = enif_make_badarg(env);
-    goto exit;
+    return enif_make_badarg(env);
   }
 
   if (!enif_get_int(env, argv[1], &width)) {
     error("failed to get width");
-    ret = enif_make_badarg(env);
-    goto exit;
+    return enif_make_badarg(env);
   }
 
   if (!enif_get_int(env, argv[2], &height)) {
     error("failed to get height");
-    ret = enif_make_badarg(env);
-    goto exit;
+    return enif_make_badarg(env);
   }
 
   if (!enif_get_int(env, argv[3], &bands)) {
     error("failed to get bands");
-    ret = enif_make_badarg(env);
-    goto exit;
+    return enif_make_badarg(env);
   }
 
   if (!enif_get_int(env, argv[4], &band_format)) {
     error("failed to get band_format");
-    ret = enif_make_badarg(env);
-    goto exit;
+    return enif_make_badarg(env);
   }
 
   new_env = enif_alloc_env();
@@ -764,14 +686,10 @@ ERL_NIF_TERM nif_image_new_from_binary(ErlNifEnv *env, int argc,
 
   g_signal_connect(image, "close", G_CALLBACK(free_erl_env), new_env);
 
-  ret = make_ok(env, g_object_to_erl_term(env, (GObject *)image));
-  goto exit;
+  return make_ok(env, g_object_to_erl_term(env, (GObject *)image));
 
 free_and_exit:
   enif_free_env(new_env);
-
-exit:
-  notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
   return ret;
 }
 
@@ -810,20 +728,14 @@ ERL_NIF_TERM nif_image_new_from_source(ErlNifEnv *env, int argc,
 
   VipsImage *image;
   VipsSource *source;
-  ERL_NIF_TERM ret;
-  ErlNifTime start;
   char opts[VIPS_PATH_MAX];
 
-  start = enif_monotonic_time(ERL_NIF_USEC);
-
   if (!erl_term_to_g_object(env, argv[0], (GObject **)&source)) {
-    ret = make_error(env, "Failed to get VipsSource");
-    goto exit;
+    return make_error(env, "Failed to get VipsSource");
   }
 
   if (!get_binary(env, argv[1], opts, VIPS_PATH_MAX)) {
-    ret = make_error(env, "Failed to get opts");
-    goto exit;
+    return make_error(env, "Failed to get opts");
   }
 
   image = vips_image_new_from_source(source, opts, NULL);
@@ -831,68 +743,51 @@ ERL_NIF_TERM nif_image_new_from_source(ErlNifEnv *env, int argc,
     error("Failed to create image from source. error: %s",
           vips_error_buffer());
     vips_error_clear();
-    ret = make_error(env, "Failed to create image from VipsSource");
-    goto exit;
+    return make_error(env, "Failed to create image from VipsSource");
   }
 
-  ret = make_ok(env, g_object_to_erl_term(env, (GObject *)image));
-
-exit:
-  notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
-  return ret;
+  return make_ok(env, g_object_to_erl_term(env, (GObject *)image));
 }
 
 static ERL_NIF_TERM nif_image_to_target(ErlNifEnv *env, int argc,
-                                 const ERL_NIF_TERM argv[]) {
+                                        const ERL_NIF_TERM argv[]) {
   ASSERT_ARGC(argc, 3);
 
   VipsImage *image;
   VipsTarget *target;
-  ERL_NIF_TERM ret;
-  ErlNifTime start;
   char suffix[VIPS_PATH_MAX];
 
-  start = enif_monotonic_time(ERL_NIF_USEC);
-
   if (!erl_term_to_g_object(env, argv[0], (GObject **)&image)) {
-    ret = make_error(env, "Failed to get VipsImage");
-    goto exit;
+    return make_error(env, "Failed to get VipsImage");
   }
 
   if (!erl_term_to_g_object(env, argv[1], (GObject **)&target)) {
-    ret = make_error(env, "Failed to get VipsTarget");
-    goto exit;
+    return make_error(env, "Failed to get VipsTarget");
   }
 
   if (!get_binary(env, argv[2], suffix, VIPS_PATH_MAX)) {
-    ret = make_error(env, "Failed to get suffix");
-    goto exit;
+    return make_error(env, "Failed to get suffix");
   }
 
   if (vips_image_write_to_target(image, suffix, target, NULL)) {
     error("Failed to write to target. error: %s", vips_error_buffer());
     vips_error_clear();
-    ret = make_error(env, "Failed to write to target");
-    goto exit;
+    return make_error(env, "Failed to write to target");
   }
 
 #if (VIPS_MAJOR_VERSION < 8) ||                                                \
     (VIPS_MAJOR_VERSION == 8 && VIPS_MINOR_VERSION < 13)
   vips_target_finish(target);
-  ret = ATOM_OK;
+  return ATOM_OK;
 #else
   if (vips_target_end(target) != 0) {
     error("Failed to end target. error: %s", vips_error_buffer());
     vips_error_clear();
-    ret = make_error(env, "Failed to end target");
+    return make_error(env, "Failed to end target");
   } else {
-    ret = ATOM_OK;
+    return ATOM_OK;
   }
 #endif
-
-exit:
-  notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
-  return ret;
 }
 
 ERL_NIF_TERM nif_image_to_target_async(ErlNifEnv *env, int argc,
@@ -905,16 +800,11 @@ ERL_NIF_TERM nif_image_write_to_binary(ErlNifEnv *env, int argc,
   ASSERT_ARGC(argc, 1);
 
   VipsImage *image;
-  ErlNifTime start;
-  ERL_NIF_TERM ret;
   void *bin;
   size_t size;
 
-  start = enif_monotonic_time(ERL_NIF_USEC);
-
   if (!erl_term_to_g_object(env, argv[0], (GObject **)&image)) {
-    ret = make_error(env, "Failed to get VipsImage");
-    goto exit;
+    return make_error(env, "Failed to get VipsImage");
   }
 
   bin = vips_image_write_to_memory(image, &size);
@@ -923,15 +813,10 @@ ERL_NIF_TERM nif_image_write_to_binary(ErlNifEnv *env, int argc,
     error("Failed to write VipsImage to memory. error: %s",
           vips_error_buffer());
     vips_error_clear();
-    ret = make_error(env, "Failed to write VipsImage to memory");
-    goto exit;
+    return make_error(env, "Failed to write VipsImage to memory");
   }
 
-  ret = make_ok(env, to_binary_term(env, bin, size));
-
-exit:
-  notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
-  return ret;
+  return make_ok(env, to_binary_term(env, bin, size));
 }
 
 // Optimized version of fetching raw pixels for a region
@@ -940,7 +825,6 @@ ERL_NIF_TERM nif_image_write_area_to_binary(ErlNifEnv *env, int argc,
   ASSERT_ARGC(argc, 2);
 
   VipsImage *image;
-  ErlNifTime start;
   ERL_NIF_TERM list, head, ret;
   void *bin;
   size_t size;
@@ -952,36 +836,29 @@ ERL_NIF_TERM nif_image_write_area_to_binary(ErlNifEnv *env, int argc,
   VipsImage *extracted = NULL;
   VipsImage *target = NULL;
 
-  start = enif_monotonic_time(ERL_NIF_USEC);
-
   if (!erl_term_to_g_object(env, argv[0], (GObject **)&image)) {
-    ret = make_error(env, "Failed to get VipsImage");
-    goto exit;
+    return make_error(env, "Failed to get VipsImage");
   }
 
   list = argv[1];
 
   if (!enif_get_list_length(env, list, &list_length)) {
     error("Failed to get list length");
-    ret = enif_make_badarg(env);
-    goto exit;
+    return enif_make_badarg(env);
   }
 
   if (list_length != 6) {
     error("Must pass 6 integer params");
-    ret = enif_make_badarg(env);
-    goto exit;
+    return enif_make_badarg(env);
   }
 
   for (guint i = 0; i < 6; i++) {
     if (!enif_get_list_cell(env, list, &head, &list)) {
-      ret = make_error(env, "Failed to get list entry");
-      goto exit;
+      return make_error(env, "Failed to get list entry");
     }
 
     if (!enif_get_int(env, head, &params[i])) {
-      ret = make_error(env, "Failed to get int");
-      goto exit;
+      return make_error(env, "Failed to get int");
     }
   }
 
@@ -1023,9 +900,8 @@ ERL_NIF_TERM nif_image_write_area_to_binary(ErlNifEnv *env, int argc,
           "band_start: %d, band_count: %d",
           left, top, width, height, band_start, band_count);
     vips_error_clear();
-    ret =
-        make_error(env, "Bad extract area. Ensure params are not out of bound");
-    goto exit;
+    return make_error(env,
+                      "Bad extract area. Ensure params are not out of bound");
   }
 
   target = image;
@@ -1075,8 +951,6 @@ exit_free_temps:
   if (cropped)
     g_object_unref(cropped);
 
-exit:
-  notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
   return ret;
 }
 
