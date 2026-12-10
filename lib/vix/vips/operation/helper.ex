@@ -222,8 +222,7 @@ defmodule Vix.Vips.Operation.Helper do
       out_req_spec: required_output,
       out_opt_spec: optional_output,
       in_spec_map: Map.new(required_input ++ optional_input, &{&1.param_name, &1}),
-      in_req_resolved:
-        Enum.map(required_input, &{&1.param_name, Type.module(&1.type), &1.data}),
+      in_req_resolved: Enum.map(required_input, &{&1.param_name, Type.module(&1.type), &1.data}),
       in_opt_atom_map:
         Map.new(optional_input, fn pspec ->
           {String.to_atom(pspec.param_name),
@@ -356,7 +355,12 @@ defmodule Vix.Vips.Operation.Helper do
     operation_call(name, args, opts, operation_args_spec(name))
   end
 
-  def operation_call(name, args, opts, %{in_req_resolved: in_req, in_opt_atom_map: opt_map} = spec) do
+  def operation_call(
+        name,
+        args,
+        opts,
+        %{in_req_resolved: in_req, in_opt_atom_map: opt_map} = spec
+      ) do
     case build_operation_nif_args(args, opts, in_req, opt_map) do
       {:error, _} = error ->
         error
@@ -396,7 +400,11 @@ defmodule Vix.Vips.Operation.Helper do
   ]
 
   def to_operation_nif_term(mod, value, data) when mod in @array_modules do
-    mod.to_nif_list(value, data)
+    if Vix.Nif.nif_abi_version() >= 1 do
+      mod.to_nif_list(value, data)
+    else
+      mod.to_nif_term(value, data)
+    end
   end
 
   def to_operation_nif_term(mod, value, data) do
@@ -428,6 +436,8 @@ defmodule Vix.Vips.Operation.Helper do
   end
 
   def required_input_terms_ast(in_req_spec, req_params) do
+    direct_array_list? = Vix.Nif.nif_abi_version() >= 1
+
     in_req_spec
     |> Enum.zip(req_params)
     |> Enum.reduce([], fn {pspec, var}, acc ->
@@ -435,7 +445,7 @@ defmodule Vix.Vips.Operation.Helper do
       data = Macro.escape(pspec.data)
 
       term_ast =
-        if mod in @array_modules do
+        if direct_array_list? and mod in @array_modules do
           quote do
             unquote(mod).to_nif_list(unquote(var), unquote(data))
           end

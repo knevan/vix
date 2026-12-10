@@ -7,6 +7,13 @@ defmodule Vix.Nif do
     :erlang.load_nif(nif_path, load_config())
   end
 
+  # Replaced by C NIF returning 1 when compiled from current source;
+  # returns 0 when running against an older precompiled NIF binary.
+  @spec nif_abi_version() :: non_neg_integer()
+  def nif_abi_version do
+    :persistent_term.get({__MODULE__, :abi_version}, 0)
+  end
+
   # GObject
   def nif_g_object_type_name(_obj),
     do: :erlang.nif_error(:nif_library_not_loaded)
@@ -62,29 +69,54 @@ defmodule Vix.Nif do
   def nif_image_hasalpha(_vips_image),
     do: :erlang.nif_error(:nif_library_not_loaded)
 
-  def nif_image_width(_vips_image),
-    do: :erlang.nif_error(:nif_library_not_loaded)
+  def nif_image_width(vips_image),
+    do: fallback_header(vips_image, "width")
 
-  def nif_image_height(_vips_image),
-    do: :erlang.nif_error(:nif_library_not_loaded)
+  def nif_image_height(vips_image),
+    do: fallback_header(vips_image, "height")
 
-  def nif_image_bands(_vips_image),
-    do: :erlang.nif_error(:nif_library_not_loaded)
+  def nif_image_bands(vips_image),
+    do: fallback_header(vips_image, "bands")
 
-  def nif_image_shape(_vips_image),
-    do: :erlang.nif_error(:nif_library_not_loaded)
+  def nif_image_shape(vips_image) do
+    with {:ok, width} <- nif_image_width(vips_image),
+         {:ok, height} <- nif_image_height(vips_image),
+         {:ok, bands} <- nif_image_bands(vips_image) do
+      {:ok, {width, height, bands}}
+    end
+  end
 
-  def nif_image_format(_vips_image),
-    do: :erlang.nif_error(:nif_library_not_loaded)
+  def nif_image_format(vips_image),
+    do: fallback_header(vips_image, "format")
 
-  def nif_image_interpretation(_vips_image),
-    do: :erlang.nif_error(:nif_library_not_loaded)
+  def nif_image_interpretation(vips_image),
+    do: fallback_header(vips_image, "interpretation")
 
-  def nif_image_coding(_vips_image),
-    do: :erlang.nif_error(:nif_library_not_loaded)
+  def nif_image_coding(vips_image),
+    do: fallback_header(vips_image, "coding")
 
-  def nif_image_headers(_vips_image),
-    do: :erlang.nif_error(:nif_library_not_loaded)
+  def nif_image_headers(vips_image) do
+    with {:ok, width} <- nif_image_width(vips_image),
+         {:ok, height} <- nif_image_height(vips_image),
+         {:ok, bands} <- nif_image_bands(vips_image),
+         {:ok, xres} <- fallback_header(vips_image, "xres"),
+         {:ok, yres} <- fallback_header(vips_image, "yres"),
+         {:ok, xoffset} <- fallback_header(vips_image, "xoffset"),
+         {:ok, yoffset} <- fallback_header(vips_image, "yoffset"),
+         {:ok, interpretation} <- nif_image_interpretation(vips_image),
+         {:ok, coding} <- nif_image_coding(vips_image),
+         {:ok, format} <- nif_image_format(vips_image) do
+      {:ok,
+       {width, height, bands, xres, yres, xoffset, yoffset,
+        fallback_optional_header(vips_image, "filename"),
+        fallback_optional_header(vips_image, "mode"),
+        fallback_optional_header(vips_image, "scale"),
+        fallback_optional_header(vips_image, "offset"),
+        fallback_optional_header(vips_image, "page-height"),
+        fallback_optional_header(vips_image, "n-pages"),
+        fallback_optional_header(vips_image, "orientation"), interpretation, coding, format}}
+    end
+  end
 
   def nif_source_new_from_binary(_binary),
     do: :erlang.nif_error(:nif_library_not_loaded)
@@ -119,8 +151,8 @@ defmodule Vix.Nif do
   def nif_vips_operation_call(_vips_operation_name, _input),
     do: :erlang.nif_error(:nif_library_not_loaded)
 
-  def nif_vips_operation_call_cpu(_vips_operation_name, _input),
-    do: :erlang.nif_error(:nif_library_not_loaded)
+  def nif_vips_operation_call_cpu(vips_operation_name, input),
+    do: nif_vips_operation_call(vips_operation_name, input)
 
   def nif_vips_operation_call_async(_ref, _vips_operation_name, _input),
     do: :erlang.nif_error(:nif_library_not_loaded)
@@ -259,6 +291,20 @@ defmodule Vix.Nif do
 
   def nif_read(_pipe, _max_size),
     do: :erlang.nif_error(:nif_library_not_loaded)
+
+  defp fallback_header(vips_image, name) do
+    case nif_image_get_header(vips_image, name) do
+      {:ok, {_type, value}} -> {:ok, value}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp fallback_optional_header(vips_image, name) do
+    case nif_image_get_header(vips_image, name) do
+      {:ok, {_type, value}} -> value
+      {:error, _reason} -> nil
+    end
+  end
 
   @spec load_config :: map
   defp load_config do

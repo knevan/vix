@@ -1,4 +1,6 @@
 #include <glib-object.h>
+#include <stdbool.h>
+#include <stddef.h>
 #include <string.h>
 #include <vips/vips.h>
 
@@ -10,17 +12,29 @@
 /*
  * Streams a save to an Elixir process (the owner).
  *
- * The save writes to a VipsTargetCustom backed by a bounded buffer and waits
- * while it is full. The owner never waits: it gets `{:error, :eagain}` and
- * then a `:vix_pipe_ready` message.
+ * The save writes to a VipsTargetCustom backed by a bounded power-of-2 ring
+ * buffer and waits while it is full. The owner never waits: it gets
+ * `{:error, :eagain}` and then a `:vix_pipe_ready` message.
  */
+
+#define PIPE_CAPACITY (256 * 1024)
+#define PIPE_CAPACITY_MASK (PIPE_CAPACITY - 1)
+#define PIPE_NOTIFY_WATERMARK (32 * 1024)
+
+_Static_assert((PIPE_CAPACITY & PIPE_CAPACITY_MASK) == 0,
+               "PIPE_CAPACITY must be a power of 2");
 
 typedef struct {
   GMutex lock;
   GCond cond;
-  GByteArray *buffer;
+  unsigned char *buf;
+  size_t head;
+  size_t len;
   ErlNifPid owner;
+  ErlNifEnv *notify_env;
+  size_t owner_want;
   bool owner_waiting;
+  bool writer_waiting;
   bool writer_closed;
   bool reader_closed;
 } VixPipe;
@@ -29,24 +43,20 @@ static ErlNifResourceType *PIPE_RT;
 
 static ERL_NIF_TERM ATOM_VIX_PIPE_READY;
 
-#define PIPE_CAPACITY (64 * 1024)
-
-/* Call with the lock held */
+/* Call with `pipe->lock` held */
 static bool take_owner_waiting(VixPipe *pipe) {
   bool waiting = pipe->owner_waiting;
   pipe->owner_waiting = false;
   return waiting;
 }
 
-static void notify_owner(VixPipe *pipe) {
-  ErlNifEnv *env = enif_alloc_env();
-  enif_send(NULL, &pipe->owner, env, ATOM_VIX_PIPE_READY);
-  enif_free_env(env);
+/* Call with `pipe->lock` held to serialize reuse of `pipe->notify_env` */
+static void notify_owner_locked(VixPipe *pipe) {
+  enif_send(NULL, &pipe->owner, pipe->notify_env, ATOM_VIX_PIPE_READY);
+  enif_clear_env(pipe->notify_env);
 }
 
 static void close_pipe(VixPipe *pipe, bool writer) {
-  bool notify;
-
   g_mutex_lock(&pipe->lock);
   if (writer) {
     pipe->writer_closed = true;
@@ -55,37 +65,55 @@ static void close_pipe(VixPipe *pipe, bool writer) {
   }
   g_cond_broadcast(&pipe->cond);
   // the reader closes only by exiting, so there is nobody to notify then
-  notify = take_owner_waiting(pipe) && writer;
+  if (take_owner_waiting(pipe) && writer)
+    notify_owner_locked(pipe);
   g_mutex_unlock(&pipe->lock);
-
-  if (notify)
-    notify_owner(pipe);
 }
 
 static gint64 target_write(VipsTargetCustom *target, const void *data,
                            gint64 length, VixPipe *pipe) {
-  guint size;
-  bool notify;
+  size_t size, tail, first;
+
+  if (length <= 0)
+    return 0;
 
   g_mutex_lock(&pipe->lock);
-  while (pipe->buffer->len >= PIPE_CAPACITY && !pipe->reader_closed)
+  while (pipe->len >= PIPE_CAPACITY && !pipe->reader_closed) {
+    pipe->writer_waiting = true;
     vix_async_wait(&pipe->cond, &pipe->lock);
+  }
+  pipe->writer_waiting = false;
 
   if (pipe->reader_closed) {
     g_mutex_unlock(&pipe->lock);
     return -1;
   }
 
+  if (!pipe->buf) {
+    pipe->buf = g_try_malloc(PIPE_CAPACITY);
+    if (!pipe->buf) {
+      g_mutex_unlock(&pipe->lock);
+      return -1;
+    }
+  }
+
   // libvips writes the rest in later calls
-  size = (guint)MIN(length, (gint64)(PIPE_CAPACITY - pipe->buffer->len));
-  g_byte_array_append(pipe->buffer, data, size);
-  notify = take_owner_waiting(pipe);
+  size = (size_t)MIN(length, (gint64)(PIPE_CAPACITY - pipe->len));
+  tail = (pipe->head + pipe->len) & PIPE_CAPACITY_MASK;
+  first = MIN(size, PIPE_CAPACITY - tail);
+  memcpy(pipe->buf + tail, data, first);
+  if (size > first)
+    memcpy(pipe->buf, (const unsigned char *)data + first, size - first);
+  pipe->len += size;
+
+  if (pipe->owner_waiting &&
+      (pipe->len >= pipe->owner_want || pipe->len >= PIPE_CAPACITY)) {
+    pipe->owner_waiting = false;
+    notify_owner_locked(pipe);
+  }
   g_mutex_unlock(&pipe->lock);
 
-  if (notify)
-    notify_owner(pipe);
-
-  return size;
+  return (gint64)size;
 }
 
 #if (VIPS_MAJOR_VERSION < 8) ||                                                \
@@ -120,13 +148,21 @@ ERL_NIF_TERM nif_target_new(ErlNifEnv *env, int argc,
   pipe = enif_alloc_resource(PIPE_RT, sizeof(VixPipe));
   g_mutex_init(&pipe->lock);
   g_cond_init(&pipe->cond);
-  pipe->buffer = g_byte_array_new();
+  pipe->buf = NULL;
+  pipe->head = 0;
+  pipe->len = 0;
+  pipe->notify_env = enif_alloc_env();
+  pipe->owner_want = 0;
   pipe->owner_waiting = false;
+  pipe->writer_waiting = false;
   pipe->writer_closed = false;
   pipe->reader_closed = false;
 
   pipe_term = enif_make_resource(env, pipe);
   enif_release_resource(pipe);
+
+  if (!pipe->notify_env)
+    return make_error(env, "Failed to allocate env");
 
   // stop the save if the owner exits
   if (!enif_self(env, &pipe->owner) ||
@@ -155,7 +191,6 @@ ERL_NIF_TERM nif_read(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
 
   VixPipe *pipe;
   int max_size;
-  guint size;
   ERL_NIF_TERM bin, ret;
 
   if (!enif_get_resource(env, argv[0], PIPE_RT, (void **)&pipe))
@@ -165,17 +200,28 @@ ERL_NIF_TERM nif_read(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
     return make_error(env, "max_size must be >= 1");
 
   g_mutex_lock(&pipe->lock);
-  if (pipe->buffer->len > 0) {
-    size = MIN(pipe->buffer->len, (guint)max_size);
-    memcpy(enif_make_new_binary(env, size, &bin), pipe->buffer->data, size);
-    g_byte_array_remove_range(pipe->buffer, 0, size);
-    g_cond_broadcast(&pipe->cond);
+  if (pipe->len > 0) {
+    size_t size = MIN(pipe->len, (size_t)max_size);
+    size_t first = MIN(size, PIPE_CAPACITY - pipe->head);
+    unsigned char *out = enif_make_new_binary(env, size, &bin);
+
+    memcpy(out, pipe->buf + pipe->head, first);
+    if (size > first)
+      memcpy(out + first, pipe->buf, size - first);
+
+    pipe->head = (pipe->head + size) & PIPE_CAPACITY_MASK;
+    pipe->len -= size;
+    if (pipe->writer_waiting) {
+      pipe->writer_waiting = false;
+      g_cond_signal(&pipe->cond);
+    }
     ret = make_ok(env, bin);
   } else if (pipe->writer_closed) {
     enif_make_new_binary(env, 0, &bin);
     ret = make_ok(env, bin); // EOF
   } else {
     pipe->owner_waiting = true;
+    pipe->owner_want = MIN((size_t)max_size, (size_t)PIPE_NOTIFY_WATERMARK);
     ret = make_error_term(env, ATOM_EAGAIN);
   }
   g_mutex_unlock(&pipe->lock);
@@ -186,7 +232,9 @@ ERL_NIF_TERM nif_read(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
 static void pipe_rt_dtor(ErlNifEnv *env, void *obj) {
   VixPipe *pipe = (VixPipe *)obj;
 
-  g_byte_array_unref(pipe->buffer);
+  if (pipe->notify_env)
+    enif_free_env(pipe->notify_env);
+  g_free(pipe->buf);
   g_cond_clear(&pipe->cond);
   g_mutex_clear(&pipe->lock);
 }

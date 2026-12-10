@@ -130,7 +130,15 @@ static void on_unload(ErlNifEnv *env, void *priv) {
   vix_cleanup_stop();
 }
 
+static ERL_NIF_TERM nif_abi_version(ErlNifEnv *env, int argc,
+                                    const ERL_NIF_TERM argv[]) {
+  ASSERT_ARGC(argc, 0);
+  return enif_make_int(env, 1);
+}
+
 static ErlNifFunc nif_funcs[] = {
+    {"nif_abi_version", 0, nif_abi_version, 0},
+
     /* GObject */
     {"nif_g_object_type_name", 1, nif_g_object_type_name, 0},
 

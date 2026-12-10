@@ -493,6 +493,42 @@ defmodule Vix.Vips.ImageTest do
 
       assert IO.iodata_length(buf1) > byte_size(buf2)
     end
+
+    test "matches write_to_buffer across ring buffer wraparound" do
+      {:ok, im} = Image.new_from_file(img_path("puppies.jpg"))
+      {:ok, expected} = Image.write_to_buffer(im, ".png", compression: 0)
+      assert byte_size(expected) > 512 * 1024
+
+      actual =
+        Image.write_to_stream(im, ".png", compression: 0)
+        |> Enum.into(<<>>)
+
+      assert actual == expected
+    end
+
+    test "works for tiny images smaller than notify watermark" do
+      {:ok, im} = Image.new_from_file(img_path("puppies.jpg"))
+      {:ok, tiny} = Vix.Vips.Operation.resize(im, 0.03)
+      {:ok, expected} = Image.write_to_buffer(tiny, ".jpg")
+      assert byte_size(expected) < 4096
+
+      actual =
+        Image.write_to_stream(tiny, ".jpg")
+        |> Enum.into(<<>>)
+
+      assert actual == expected
+    end
+
+    test "stops cleanly on early halt and reuses worker threads" do
+      {:ok, im} = Image.new_from_file(img_path("puppies.jpg"))
+      {:ok, expected} = Image.write_to_buffer(im, ".jpg")
+
+      for _ <- 1..10 do
+        assert [_chunk] = Image.write_to_stream(im, ".png", compression: 0) |> Enum.take(1)
+      end
+
+      assert Image.write_to_stream(im, ".jpg") |> Enum.into(<<>>) == expected
+    end
   end
 
   test "new_from_binary" do

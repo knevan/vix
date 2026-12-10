@@ -1,3 +1,4 @@
+#include <stdbool.h>
 #include <vips/vips.h>
 
 #include "async.h"
@@ -10,16 +11,23 @@
  * writes do). So the save runs on a thread, and the caller waits for a
  * message.
  *
- * Each job gets its own thread and needs a slot to run. New jobs queue in
+ * Each job runs on a worker thread and needs a slot to run. New jobs queue in
  * `pending` until a slot is free. A job gives up its slot while it waits on
  * its reader, so slow readers never keep other jobs from running, and gets a
  * slot back before any pending job.
+ *
+ * Idle worker threads are cached up to MAX_IDLE_THREADS (with an idle timeout)
+ * to avoid per-stream OS thread creation/join overhead. When no idle worker is
+ * available (e.g. existing threads are parked in vix_async_wait), a new worker
+ * thread is spawned elastically so stalled readers never block other streams.
  */
 
 #define MAX_ARGC 3
 
 // the default number of dirty IO schedulers, which saves ran on before
 #define MAX_RUNNING_JOBS 10
+#define MAX_IDLE_THREADS MAX_RUNNING_JOBS
+#define IDLE_TIMEOUT_US (5 * G_USEC_PER_SEC)
 
 typedef struct {
   ErlNifEnv *env;
@@ -32,16 +40,20 @@ typedef struct {
 
 static GMutex lock;
 static GCond slot_free;
-static GCond no_jobs;
+static GCond worker_wake;
+static GCond no_workers;
 static GQueue pending = G_QUEUE_INIT;
+static GQueue ready_jobs = G_QUEUE_INIT;
 static int slots = MAX_RUNNING_JOBS;
-static int resuming; // jobs that want their slot back
-static int jobs;     // pending or running
+static int resuming;     // jobs that want their slot back
+static int jobs;         // pending or running
+static int worker_count; // live worker threads (running or idle)
+static int idle_workers; // worker threads waiting on worker_wake
+static bool stopping;
 
 static ERL_NIF_TERM ATOM_VIX_RAISE;
 
-/* `caller_env` is the NIF env on a scheduler thread, NULL on our threads */
-static void start_job(ErlNifEnv *caller_env, Job *job);
+static gpointer worker_main(gpointer data);
 
 /* Call with the lock held */
 static Job *take_pending_job(void) {
@@ -52,6 +64,51 @@ static Job *take_pending_job(void) {
   return NULL;
 }
 
+static void send_and_free_job(ErlNifEnv *caller_env, Job *job,
+                              ERL_NIF_TERM result) {
+  enif_send(caller_env, &job->caller, job->env,
+            enif_make_tuple2(job->env, job->ref, result));
+  enif_free_env(job->env);
+  g_free(job);
+}
+
+/* Call with `lock` held; releases `lock` before returning.
+ * `caller_env` is the NIF env on a scheduler thread, NULL on our threads. */
+static void dispatch_locked(ErlNifEnv *caller_env, Job *job) {
+  while (job) {
+    if (idle_workers > (int)g_queue_get_length(&ready_jobs)) {
+      g_queue_push_tail(&ready_jobs, job);
+      g_cond_signal(&worker_wake);
+      g_mutex_unlock(&lock);
+      return;
+    }
+
+    worker_count++;
+    g_mutex_unlock(&lock);
+
+    GThread *thread = vips_g_thread_new("vix", worker_main, job);
+    if (thread) {
+      g_thread_unref(thread);
+      return;
+    }
+
+    vips_error_clear();
+    send_and_free_job(caller_env, job,
+                      make_error(job->env, "Failed to start a thread"));
+
+    g_mutex_lock(&lock);
+    worker_count--;
+    jobs--;
+    slots++;
+    g_cond_signal(&slot_free);
+    if (jobs == 0 && worker_count == 0)
+      g_cond_broadcast(&no_workers);
+    job = take_pending_job();
+  }
+
+  g_mutex_unlock(&lock);
+}
+
 static void release_slot(ErlNifEnv *caller_env) {
   Job *job;
 
@@ -59,10 +116,11 @@ static void release_slot(ErlNifEnv *caller_env) {
   slots++;
   g_cond_signal(&slot_free);
   job = take_pending_job();
+  if (job) {
+    dispatch_locked(caller_env, job);
+    return;
+  }
   g_mutex_unlock(&lock);
-
-  if (job)
-    start_job(caller_env, job);
 }
 
 static void acquire_slot(void) {
@@ -85,45 +143,74 @@ void vix_async_wait(GCond *cond, GMutex *mutex) {
   g_mutex_lock(mutex);
 }
 
-static void finish_job(ErlNifEnv *caller_env, Job *job, ERL_NIF_TERM result) {
-  enif_send(caller_env, &job->caller, job->env,
-            enif_make_tuple2(job->env, job->ref, result));
-  enif_free_env(job->env);
-  g_free(job);
-
-  g_mutex_lock(&lock);
-  if (--jobs == 0)
-    g_cond_broadcast(&no_jobs);
-  g_mutex_unlock(&lock);
-}
-
-static gpointer run_job(gpointer data) {
+static gpointer worker_main(gpointer data) {
   Job *job = (Job *)data;
-  ERL_NIF_TERM result, reason;
 
-  result = job->nif(job->env, job->argc, job->argv);
-  if (enif_has_pending_exception(job->env, &reason))
-    result = enif_make_tuple2(job->env, ATOM_VIX_RAISE, reason);
+  for (;;) {
+    ERL_NIF_TERM result, reason;
 
-  release_slot(NULL);
+    result = job->nif(job->env, job->argc, job->argv);
+    if (enif_has_pending_exception(job->env, &reason))
+      result = enif_make_tuple2(job->env, ATOM_VIX_RAISE, reason);
+    vips_error_clear();
+
+    send_and_free_job(NULL, job, result);
+
+    g_mutex_lock(&lock);
+    jobs--;
+    slots++;
+    g_cond_signal(&slot_free);
+
+    // Take a pending job directly (using the slot we just freed) if eligible
+    job = take_pending_job();
+    if (job) {
+      g_mutex_unlock(&lock);
+      continue;
+    }
+
+    // Or pick up a ready job already assigned a slot
+    if (!g_queue_is_empty(&ready_jobs)) {
+      job = g_queue_pop_head(&ready_jobs);
+      g_mutex_unlock(&lock);
+      continue;
+    }
+
+    if (stopping || idle_workers >= MAX_IDLE_THREADS) {
+      g_mutex_unlock(&lock);
+      break;
+    }
+
+    idle_workers++;
+    gint64 end_time = g_get_monotonic_time() + IDLE_TIMEOUT_US;
+    job = NULL;
+    while (!stopping) {
+      if (!g_queue_is_empty(&ready_jobs)) {
+        job = g_queue_pop_head(&ready_jobs);
+        break;
+      }
+      if (!g_cond_wait_until(&worker_wake, &lock, end_time)) {
+        if (!g_queue_is_empty(&ready_jobs))
+          job = g_queue_pop_head(&ready_jobs);
+        break;
+      }
+    }
+    if (!job && !g_queue_is_empty(&ready_jobs))
+      job = g_queue_pop_head(&ready_jobs);
+    idle_workers--;
+    g_mutex_unlock(&lock);
+
+    if (!job)
+      break;
+  }
 
   // a thread still running this code must be joined before the unload
   vix_cleanup_thread(g_thread_ref(g_thread_self()));
-  finish_job(NULL, job, result);
+
+  g_mutex_lock(&lock);
+  if (--worker_count == 0 && jobs == 0)
+    g_cond_broadcast(&no_workers);
+  g_mutex_unlock(&lock);
   return NULL;
-}
-
-static void start_job(ErlNifEnv *caller_env, Job *job) {
-  GThread *thread = vips_g_thread_new("vix", run_job, job);
-
-  if (thread) {
-    g_thread_unref(thread);
-    return;
-  }
-
-  vips_error_clear();
-  finish_job(caller_env, job, make_error(job->env, "Failed to start a thread"));
-  release_slot(caller_env);
 }
 
 static Job *new_job(ErlNifEnv *env, VixNif nif, int argc,
@@ -153,10 +240,11 @@ ERL_NIF_TERM vix_async(ErlNifEnv *env, VixNif nif, int argc,
   jobs++;
   g_queue_push_tail(&pending, job);
   job = take_pending_job();
+  if (job) {
+    dispatch_locked(env, job);
+    return ATOM_OK;
+  }
   g_mutex_unlock(&lock);
-
-  if (job)
-    start_job(env, job);
 
   return ATOM_OK;
 }
@@ -164,12 +252,15 @@ ERL_NIF_TERM vix_async(ErlNifEnv *env, VixNif nif, int argc,
 /* Call before vix_cleanup_stop(), which joins the threads */
 void vix_async_stop(void) {
   g_mutex_lock(&lock);
-  while (jobs > 0)
-    g_cond_wait(&no_jobs, &lock);
+  stopping = true;
+  g_cond_broadcast(&worker_wake);
+  while (jobs > 0 || worker_count > 0)
+    g_cond_wait(&no_workers, &lock);
   g_mutex_unlock(&lock);
 }
 
 int vix_async_init(ErlNifEnv *env) {
+  stopping = false;
   ATOM_VIX_RAISE = make_atom(env, "vix_raise");
   return 0;
 }

@@ -1531,7 +1531,7 @@ defmodule Vix.Vips.Image do
           Vix.Vips.Operation.vips_interpretation() | no_return()
   def interpretation(%Image{ref: vips_image}) do
     case Nif.nif_image_interpretation(vips_image) do
-      {:ok, value} -> Vix.Vips.Enum.VipsInterpretation.to_erl_term(value)
+      {:ok, value} -> decode_interpretation(value)
       {:error, error} -> raise to_string(error)
     end
   end
@@ -1547,7 +1547,7 @@ defmodule Vix.Vips.Image do
   @spec coding(__MODULE__.t()) :: Vix.Vips.Operation.vips_coding() | no_return()
   def coding(%Image{ref: vips_image}) do
     case Nif.nif_image_coding(vips_image) do
-      {:ok, value} -> Vix.Vips.Enum.VipsCoding.to_erl_term(value)
+      {:ok, value} -> decode_coding(value)
       {:error, error} -> raise to_string(error)
     end
   end
@@ -1563,7 +1563,7 @@ defmodule Vix.Vips.Image do
   @spec format(__MODULE__.t()) :: Vix.Vips.Operation.vips_band_format() | no_return()
   def format(%Image{ref: vips_image}) do
     case Nif.nif_image_format(vips_image) do
-      {:ok, value} -> Vix.Vips.Enum.VipsBandFormat.to_erl_term(value)
+      {:ok, value} -> decode_format(value)
       {:error, error} -> raise to_string(error)
     end
   end
@@ -1615,11 +1615,26 @@ defmodule Vix.Vips.Image do
       "page-height": page_height,
       "n-pages": n_pages,
       orientation: orientation,
-      interpretation: Vix.Vips.Enum.VipsInterpretation.to_erl_term(interpretation),
-      coding: Vix.Vips.Enum.VipsCoding.to_erl_term(coding),
-      format: Vix.Vips.Enum.VipsBandFormat.to_erl_term(format)
+      interpretation: decode_interpretation(interpretation),
+      coding: decode_coding(coding),
+      format: decode_format(format)
     }
   end
+
+  defp decode_interpretation(value) when is_integer(value),
+    do: Vix.Vips.Enum.VipsInterpretation.to_erl_term(value)
+
+  defp decode_interpretation(value) when is_atom(value), do: value
+
+  defp decode_coding(value) when is_integer(value),
+    do: Vix.Vips.Enum.VipsCoding.to_erl_term(value)
+
+  defp decode_coding(value) when is_atom(value), do: value
+
+  defp decode_format(value) when is_integer(value),
+    do: Vix.Vips.Enum.VipsBandFormat.to_erl_term(value)
+
+  defp decode_format(value) when is_atom(value), do: value
 
   @doc """
   Returns 3 element tuple representing `{width, height, number_of_bands}`
