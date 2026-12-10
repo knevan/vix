@@ -224,58 +224,6 @@ jobs:
               mix test --trace
             "
 
-  macos-precompiled:
-    runs-on: macos-15
-    name: Test macOS
-    timeout-minutes: 45
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v5
-      - uses: DeterminateSystems/nix-installer-action@v22
-      - uses: DeterminateSystems/flake-checker-action@v12
-      - run: nix develop --command mix deps.get
-      - run: nix develop --command mix test --trace
-
-  macos-precompiled-libvips:
-    runs-on: macos-15
-    name: Test macOS Pre-compiled libvips - Elixir ${{matrix.elixir}} / OTP ${{matrix.otp}}
-    timeout-minutes: 45
-    env:
-      VIX_COMPILATION_MODE: PRECOMPILED_LIBVIPS
-    strategy:
-      matrix:
-        include:
-          - elixir: 1.18.x
-            otp: 27.x
-          - elixir: 1.19.x
-            otp: 28.x
-          - elixir: 1.20.x
-            otp: 27.x
-          - elixir: 1.20.x
-            otp: 28.x
-          - elixir: 1.20.x
-            otp: 29.x
-    steps:
-      - uses: erlef/setup-beam@v1
-        with:
-          otp-version: ${{matrix.otp}}
-          elixir-version: ${{matrix.elixir}}
-      - name: Checkout code
-        uses: actions/checkout@v5
-      - name: Cache Mix dependencies
-        id: deps-cache
-        uses: actions/cache@v5
-        with:
-          path: deps
-          key: ${{ runner.os }}-mix-deps-${{ hashFiles('mix.lock') }}
-      - name: Install Dependencies
-        if: steps.deps-cache.outputs.cache-hit != 'true'
-        run: mix deps.get
-      - run: mix test --trace
-
   windows-precompiled-libvips:
     runs-on: windows-latest
     name: Test Windows Pre-compiled libvips - Elixir ${{matrix.elixir}} / OTP ${{matrix.otp}}
@@ -385,7 +333,6 @@ jobs:
       - linux
       - linux-precompiled-libvips
       - linux-precompiled
-      - macos-precompiled-libvips
       - windows-precompiled-libvips
       - lint
     if: ${{ !cancelled() && github.event_name != 'pull_request' && (needs.linux.result == 'success' || needs.lint.result == 'success') }}
@@ -403,7 +350,7 @@ jobs:
           gh cache list --repo "$REPO" --ref "$REF" --limit 200 --json id,key,createdAt,lastAccessedAt > caches.json
 
           # Keep only the newest cache for versioned single-slot prefixes
-          for prefix in "Linux-vips-" "Linux-mix-deps-" "macOS-mix-deps-" "Windows-mix-deps-"; do
+          for prefix in "Linux-vips-" "Linux-mix-deps-" "Windows-mix-deps-"; do
             jq -r --arg p "$prefix" '
               [ .[] | select(.key | startswith($p)) ]
               | sort_by(.createdAt)

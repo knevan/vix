@@ -59,6 +59,10 @@ defmodule Vix.Tensor do
     image |> Image.format() |> nx_type()
   end
 
+  @doc false
+  @spec format_to_nx_type(Vix.Vips.Operation.vips_band_format()) :: tensor_type() | no_return()
+  def format_to_nx_type(format), do: nx_type(format)
+
   defp nx_type(:VIPS_FORMAT_UCHAR), do: {:u, 8}
   defp nx_type(:VIPS_FORMAT_CHAR), do: {:s, 8}
   defp nx_type(:VIPS_FORMAT_USHORT), do: {:u, 16}

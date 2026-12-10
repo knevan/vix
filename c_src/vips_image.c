@@ -230,9 +230,15 @@ ERL_NIF_TERM nif_image_write_to_buffer(ErlNifEnv *env, int argc,
     goto exit;
   }
 
-  bin = enif_make_new_binary(env, size, &bin_term);
-  memcpy(bin, temp, size);
-  g_free(temp);
+  if (size > 64) {
+    bin_term = to_binary_term(env, temp, size);
+  } else {
+    bin = enif_make_new_binary(env, size, &bin_term);
+    if (size > 0) {
+      memcpy(bin, temp, size);
+    }
+    g_free(temp);
+  }
 
   ret = make_ok(env, bin_term);
 
@@ -939,7 +945,10 @@ ERL_NIF_TERM nif_image_write_area_to_binary(ErlNifEnv *env, int argc,
   guint list_length;
   int params[6] = {0, 0, 0, 0, 0, 0};
   int left, top, width, height, band_start, band_count;
-  VipsImage **t = NULL;
+  int img_width, img_height, img_bands;
+  VipsImage *cropped = NULL;
+  VipsImage *extracted = NULL;
+  VipsImage *target = NULL;
 
   start = enif_monotonic_time(ERL_NIF_USEC);
 
@@ -981,6 +990,10 @@ ERL_NIF_TERM nif_image_write_area_to_binary(ErlNifEnv *env, int argc,
   band_start = params[4];
   band_count = params[5];
 
+  img_width = vips_image_get_width(image);
+  img_height = vips_image_get_height(image);
+  img_bands = vips_image_get_bands(image);
+
   if (left == -1)
     left = 0;
 
@@ -988,22 +1001,21 @@ ERL_NIF_TERM nif_image_write_area_to_binary(ErlNifEnv *env, int argc,
     top = 0;
 
   if (width == -1)
-    width = vips_image_get_width(image);
+    width = img_width;
 
   if (height == -1)
-    height = vips_image_get_height(image);
+    height = img_height;
 
   if (band_start == -1)
     band_start = 0;
 
   if (band_count == -1)
-    band_count = vips_image_get_bands(image);
+    band_count = img_bands;
 
   // vips operations checks boundary, this is just to get better error reporting
-  if (left + width > vips_image_get_width(image) ||
-      top + height > vips_image_get_height(image) || left < 0 || top < 0 ||
-      width <= 0 || height <= 0 ||
-      band_start + band_count > vips_image_get_bands(image) || band_start < 0 ||
+  if (left + width > img_width || top + height > img_height || left < 0 ||
+      top < 0 || width <= 0 || height <= 0 ||
+      band_start + band_count > img_bands || band_start < 0 ||
       band_count <= 0) {
     error("Bad extract area, left: %d, top: %d, width: %d, height: %d, "
           "band_start: %d, band_count: %d",
@@ -1014,47 +1026,52 @@ ERL_NIF_TERM nif_image_write_area_to_binary(ErlNifEnv *env, int argc,
     goto exit;
   }
 
-  t = VIPS_ARRAY(NULL, 2, VipsImage *);
+  target = image;
 
-  if (vips_crop(image, &t[0], left, top, width, height, NULL)) {
-    error("Failed to extract region. error: %s", vips_error_buffer());
-    vips_error_clear();
-    ret = make_error(env, "Failed to extract region");
-    goto exit_free_temp_arr;
+  if (left != 0 || top != 0 || width != img_width || height != img_height) {
+    if (vips_crop(target, &cropped, left, top, width, height, NULL)) {
+      error("Failed to extract region. error: %s", vips_error_buffer());
+      vips_error_clear();
+      ret = make_error(env, "Failed to extract region");
+      goto exit_free_temps;
+    }
+    target = cropped;
   }
 
-  if (vips_extract_band(t[0], &t[1], band_start, "n", band_count, NULL)) {
-    error("Failed to extract bands. error: %s", vips_error_buffer());
-    vips_error_clear();
-    ret = make_error(env, "Failed to extract bands");
-    goto exit_free_temp_first;
+  if (band_start != 0 || band_count != img_bands) {
+    if (vips_extract_band(target, &extracted, band_start, "n", band_count,
+                          NULL)) {
+      error("Failed to extract bands. error: %s", vips_error_buffer());
+      vips_error_clear();
+      ret = make_error(env, "Failed to extract bands");
+      goto exit_free_temps;
+    }
+    target = extracted;
   }
 
-  bin = vips_image_write_to_memory(t[1], &size);
+  bin = vips_image_write_to_memory(target, &size);
 
   if (!bin) {
     error("Failed to write extracted region to memory. error: %s",
           vips_error_buffer());
     vips_error_clear();
     ret = make_error(env, "Failed to write extracted region to memory");
-    goto exit_free_temp_both;
+    goto exit_free_temps;
   }
 
   ret = make_ok(
       env, enif_make_tuple5(env, to_binary_term(env, bin, size),
-                            enif_make_int(env, vips_image_get_width(t[1])),
-                            enif_make_int(env, vips_image_get_height(t[1])),
-                            enif_make_int(env, vips_image_get_bands(t[1])),
-                            enif_make_int(env, vips_image_get_format(t[1]))));
+                            enif_make_int(env, vips_image_get_width(target)),
+                            enif_make_int(env, vips_image_get_height(target)),
+                            enif_make_int(env, vips_image_get_bands(target)),
+                            enif_make_int(env, vips_image_get_format(target))));
 
-exit_free_temp_both:
-  g_object_unref(t[1]);
+exit_free_temps:
+  if (extracted)
+    g_object_unref(extracted);
 
-exit_free_temp_first:
-  g_object_unref(t[0]);
-
-exit_free_temp_arr:
-  g_free(t);
+  if (cropped)
+    g_object_unref(cropped);
 
 exit:
   notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));

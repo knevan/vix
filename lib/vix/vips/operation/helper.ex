@@ -48,28 +48,11 @@ defmodule Vix.Vips.Operation.Helper do
 
   def output_to_erl_terms(nif_out_args, required_out_pspec, optional_out_pspec) do
     {required, optional} =
-      nif_out_args
-      |> Enum.reduce({[], []}, fn {param, value}, {required, optional} ->
-        cond do
-          Map.has_key?(required_out_pspec, param) ->
-            pspec = Map.get(required_out_pspec, param)
-            value = Type.to_erl_term(pspec.type, value)
-            {[{pspec.priority, value} | required], optional}
-
-          Map.has_key?(optional_out_pspec, param) ->
-            pspec = Map.get(optional_out_pspec, param)
-            value = Type.to_erl_term(pspec.type, value)
-            {required, [{String.to_atom(param), value} | optional]}
-
-          true ->
-            raise Error, message: "Invalid operation output field: #{param}"
-        end
+      Enum.reduce(nif_out_args, {[], []}, fn arg, acc ->
+        collect_output_arg(arg, required_out_pspec, optional_out_pspec, acc)
       end)
 
-    required =
-      required
-      |> Enum.sort_by(fn {priority, _} -> priority end)
-      |> Enum.map(fn {_, value} -> value end)
+    required = sort_required_outputs(required)
 
     case {required, optional} do
       {[], []} ->
@@ -85,6 +68,35 @@ defmodule Vix.Vips.Operation.Helper do
       {required, optional} ->
         {:ok, List.to_tuple(required ++ [Map.new(optional)])}
     end
+  end
+
+  defp collect_output_arg({param, value}, required_out_pspec, optional_out_pspec, {req, opt}) do
+    case Map.fetch(required_out_pspec, param) do
+      {:ok, pspec} ->
+        {[{pspec.priority, Type.to_erl_term(pspec.type, value)} | req], opt}
+
+      :error ->
+        collect_optional_output_arg(param, value, optional_out_pspec, req, opt)
+    end
+  end
+
+  defp collect_optional_output_arg(param, value, optional_out_pspec, req, opt) do
+    case Map.fetch(optional_out_pspec, param) do
+      {:ok, pspec} ->
+        {req, [{String.to_atom(param), Type.to_erl_term(pspec.type, value)} | opt]}
+
+      :error ->
+        raise Error, message: "Invalid operation output field: #{param}"
+    end
+  end
+
+  defp sort_required_outputs([]), do: []
+  defp sort_required_outputs([{_, value}]), do: [value]
+
+  defp sort_required_outputs(list) do
+    list
+    |> Enum.sort_by(fn {priority, _} -> priority end)
+    |> Enum.map(fn {_, value} -> value end)
   end
 
   def prepare_doc(name, desc, required_in, optional_in, required_out, optional_out) do
@@ -118,6 +130,20 @@ defmodule Vix.Vips.Operation.Helper do
   end
 
   def operation_args_spec(name) do
+    key = {__MODULE__, :op_spec, name}
+
+    case :persistent_term.get(key, nil) do
+      nil ->
+        spec = build_operation_args_spec(name)
+        :persistent_term.put(key, spec)
+        spec
+
+      spec ->
+        spec
+    end
+  end
+
+  defp build_operation_args_spec(name) do
     {desc, args} = vips_operation_arguments(name)
 
     args =
@@ -160,7 +186,10 @@ defmodule Vix.Vips.Operation.Helper do
       in_req_spec: required_input,
       in_opt_spec: optional_input,
       out_req_spec: required_output,
-      out_opt_spec: optional_output
+      out_opt_spec: optional_output,
+      in_spec_map: Map.new(required_input ++ optional_input, &{&1.param_name, &1}),
+      out_req_map: Map.new(required_output, &{&1.param_name, &1}),
+      out_opt_map: Map.new(optional_output, &{&1.param_name, &1})
     }
   end
 
@@ -280,6 +309,11 @@ defmodule Vix.Vips.Operation.Helper do
     operation_call(name, args, opts, operation_args_spec(name))
   end
 
+  def operation_call(name, args, opts, %{in_spec_map: in_spec_map} = spec) do
+    nif_args = cast_arguments_to_nif_terms(args, opts, spec.in_req_spec, spec.in_opt_spec, in_spec_map)
+    nif_operation_call(name, nif_args, spec)
+  end
+
   def operation_call(name, args, opts, %{desc: _} = spec) do
     nif_args = cast_arguments_to_nif_terms(args, opts, spec.in_req_spec, spec.in_opt_spec)
     nif_operation_call(name, nif_args, spec)
@@ -289,7 +323,7 @@ defmodule Vix.Vips.Operation.Helper do
   # For calls that wait on an Elixir process, such as a streaming save.
   def async_operation_call(ref, name, args, opts) do
     spec = operation_args_spec(name)
-    nif_args = cast_arguments_to_nif_terms(args, opts, spec.in_req_spec, spec.in_opt_spec)
+    nif_args = cast_arguments_to_nif_terms(args, opts, spec.in_req_spec, spec.in_opt_spec, spec.in_spec_map)
     Vix.Nif.nif_vips_operation_call_async(ref, name, nif_args)
   end
 
@@ -300,6 +334,16 @@ defmodule Vix.Vips.Operation.Helper do
     image_term = Type.to_nif_term(image_spec.type, image, image_spec.data)
     nif_args = [{image_spec.param_name, image_term} | arg_terms]
     nif_operation_call(name, nif_args, spec)
+  end
+
+  defp nif_operation_call(name, nif_args, %{out_req_map: out_req_map, out_opt_map: out_opt_map}) do
+    case Vix.Nif.nif_vips_operation_call(name, nif_args) do
+      {:ok, nif_out_args} ->
+        output_to_erl_terms(nif_out_args, out_req_map, out_opt_map)
+
+      {:error, reason} ->
+        {:error, operation_error(reason)}
+    end
   end
 
   defp nif_operation_call(name, nif_args, spec) do
@@ -316,15 +360,28 @@ defmodule Vix.Vips.Operation.Helper do
     end
   end
 
-  def cast_arguments_to_nif_terms(args, _opts, args_spec, _opts_spec)
+  def cast_arguments_to_nif_terms(args, opts, args_spec, opts_spec) do
+    all_args_spec = Map.new(args_spec ++ opts_spec, &{&1.param_name, &1})
+    cast_arguments_to_nif_terms(args, opts, args_spec, opts_spec, all_args_spec)
+  end
+
+  def cast_arguments_to_nif_terms(args, _opts, args_spec, _opts_spec, _all_args_spec)
       when length(args) != length(args_spec) do
     {:error, "Expected #{length(args_spec)} required arguments, got #{length(args)}"}
   end
 
-  def cast_arguments_to_nif_terms(args, opts, args_spec, opts_spec) do
+  def cast_arguments_to_nif_terms(args, [], args_spec, _opts_spec, all_args_spec) do
     args_values =
-      Enum.zip(args_spec, args)
-      |> Enum.map(fn {%{param_name: param_name}, value} ->
+      Enum.zip_with(args_spec, args, fn %{param_name: param_name}, value ->
+        {param_name, value}
+      end)
+
+    input_to_nif_terms(args_values, all_args_spec)
+  end
+
+  def cast_arguments_to_nif_terms(args, opts, args_spec, _opts_spec, all_args_spec) do
+    args_values =
+      Enum.zip_with(args_spec, args, fn %{param_name: param_name}, value ->
         {param_name, value}
       end)
 
@@ -333,9 +390,7 @@ defmodule Vix.Vips.Operation.Helper do
         {Atom.to_string(name), value}
       end)
 
-    all_args_values = args_values ++ opt_values
-    all_args_spec = Map.new(args_spec ++ opts_spec, &{&1.param_name, &1})
-    input_to_nif_terms(all_args_values, all_args_spec)
+    input_to_nif_terms(args_values ++ opt_values, all_args_spec)
   end
 
   defp mutable_operation?(operation_name) do

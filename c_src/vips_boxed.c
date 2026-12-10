@@ -195,6 +195,15 @@ exit:
   return ret;
 }
 
+static int free_blob_erl_env(void *data, VipsArea *area) {
+  (void)data;
+  if (area->client != NULL) {
+    enif_free_env((ErlNifEnv *)area->client);
+    area->client = NULL;
+  }
+  return 0;
+}
+
 ERL_NIF_TERM nif_vips_blob(ErlNifEnv *env, int argc,
                            const ERL_NIF_TERM argv[]) {
   ASSERT_ARGC(argc, 1);
@@ -213,7 +222,31 @@ ERL_NIF_TERM nif_vips_blob(ErlNifEnv *env, int argc,
     goto exit;
   }
 
-  vips_blob = vips_blob_copy(bin.data, bin.size);
+  if (bin.size > 64) {
+    // keep the refc binary alive in its own env instead of copying it
+    ErlNifEnv *bin_env = enif_alloc_env();
+    ERL_NIF_TERM bin_term = enif_make_copy(bin_env, argv[0]);
+
+    if (!enif_inspect_binary(bin_env, bin_term, &bin)) {
+      enif_free_env(bin_env);
+      error("failed to get binary from erl term");
+      ret = enif_make_badarg(env);
+      goto exit;
+    }
+
+    vips_blob =
+        vips_blob_new((VipsCallbackFn)free_blob_erl_env, bin.data, bin.size);
+    if (!vips_blob) {
+      enif_free_env(bin_env);
+      error("failed to create vips blob");
+      ret = enif_make_badarg(env);
+      goto exit;
+    }
+
+    VIPS_AREA(vips_blob)->client = bin_env;
+  } else {
+    vips_blob = vips_blob_copy(bin.data, bin.size);
+  }
 
   boxed_r = enif_alloc_resource(G_BOXED_RT, sizeof(GBoxedResource));
   boxed_r->boxed_type = VIPS_TYPE_BLOB;
@@ -424,10 +457,10 @@ ERL_NIF_TERM nif_vips_blob_to_erl_binary(ErlNifEnv *env, int argc,
                                          const ERL_NIF_TERM argv[]) {
   ASSERT_ARGC(argc, 1);
 
+  GBoxedResource *boxed_r = NULL;
   VipsBlob *blob;
   ERL_NIF_TERM vips_blob_term;
   ERL_NIF_TERM bin_term;
-  GType type;
   size_t length;
   const void *blob_data;
   unsigned char *erl_bin_data;
@@ -438,24 +471,27 @@ ERL_NIF_TERM nif_vips_blob_to_erl_binary(ErlNifEnv *env, int argc,
 
   vips_blob_term = argv[0];
 
-  if (!erl_term_boxed_type(env, vips_blob_term, &type)) {
+  if (!enif_get_resource(env, vips_blob_term, G_BOXED_RT, (void **)&boxed_r)) {
     SET_ERROR_RESULT(env, "failed to get type of boxed term", res);
     goto exit;
   }
 
-  if (type != VIPS_TYPE_BLOB) {
+  if (boxed_r->boxed_type != VIPS_TYPE_BLOB) {
     SET_ERROR_RESULT(env, "term is not a VIPS_TYPE_BLOB", res);
     goto exit;
   }
 
-  if (!erl_term_to_g_boxed(env, vips_blob_term, (gpointer *)&blob)) {
-    SET_ERROR_RESULT(env, "failed to get boxed term", res);
-    goto exit;
-  }
-
+  blob = (VipsBlob *)boxed_r->boxed_ptr;
   blob_data = vips_blob_get(blob, &length);
-  erl_bin_data = enif_make_new_binary(env, length, &bin_term);
-  memcpy(erl_bin_data, blob_data, length);
+
+  if (length > 64 && blob_data != NULL) {
+    bin_term = enif_make_resource_binary(env, boxed_r, blob_data, length);
+  } else {
+    erl_bin_data = enif_make_new_binary(env, length, &bin_term);
+    if (length > 0 && blob_data != NULL) {
+      memcpy(erl_bin_data, blob_data, length);
+    }
+  }
 
   SET_VIX_RESULT(res, bin_term);
 

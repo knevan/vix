@@ -705,18 +705,25 @@ defmodule Vix.Vips.Image do
 
   # appends chunk by chunk, since collecting the chunks first holds the data twice
   defp enum_to_binary(enum) do
-    Enum.reduce_while(enum, {:ok, <<>>}, fn chunk, {:ok, acc} ->
-      case chunk_to_binary(chunk) do
-        {:ok, bin} -> {:cont, {:ok, <<acc::binary, bin::binary>>}}
-        error -> {:halt, error}
-      end
-    end)
-  end
+    bin =
+      Enum.reduce(enum, <<>>, fn
+        chunk, acc when is_binary(chunk) ->
+          <<acc::binary, chunk::binary>>
 
-  defp chunk_to_binary(chunk) do
-    {:ok, IO.iodata_to_binary(chunk)}
-  rescue
-    ArgumentError -> {:error, "argument must be stream of iodata"}
+        chunk, acc ->
+          bin =
+            try do
+              IO.iodata_to_binary(chunk)
+            rescue
+              ArgumentError -> throw(:invalid_iodata)
+            end
+
+          <<acc::binary, bin::binary>>
+      end)
+
+    {:ok, bin}
+  catch
+    :invalid_iodata -> {:error, "argument must be stream of iodata"}
   end
 
   # for backward compatibility
@@ -835,12 +842,10 @@ defmodule Vix.Vips.Image do
   """
   @spec to_list(t()) :: {:ok, list(list(list(number())))} | {:error, term}
   def to_list(%Image{} = image) do
-    with {:ok, binary} <- write_to_binary(image) do
-      width = width(image)
-      bands = bands(image)
-
+    with {:ok, %{binary: binary, width: width, bands: bands, band_format: format}} <-
+           write_area_to_binary(image) do
       list =
-        binary_to_list(binary, format(image))
+        binary_to_list(binary, format)
         |> Enum.chunk_every(bands)
         |> Enum.chunk_every(width)
 
@@ -1111,12 +1116,13 @@ defmodule Vix.Vips.Image do
   """
   @spec write_to_tensor(t()) :: {:ok, Vix.Tensor.t()} | {:error, term()}
   def write_to_tensor(%Image{} = image) do
-    with {:ok, binary} <- write_to_binary(image) do
+    with {:ok, %{binary: binary, width: width, height: height, bands: bands, band_format: format}} <-
+           write_area_to_binary(image) do
       tensor = %Vix.Tensor{
         data: binary,
-        shape: {height(image), width(image), bands(image)},
+        shape: {height, width, bands},
         names: [:height, :width, :bands],
-        type: Vix.Tensor.type(image)
+        type: Vix.Tensor.format_to_nx_type(format)
       }
 
       {:ok, tensor}
@@ -1148,11 +1154,8 @@ defmodule Vix.Vips.Image do
 
   """
   @spec write_to_binary(t()) :: {:ok, binary()} | {:error, term()}
-  def write_to_binary(image) do
-    case write_area_to_binary(image) do
-      {:ok, %{binary: binary}} -> {:ok, binary}
-      error -> error
-    end
+  def write_to_binary(%Image{ref: vips_image}) do
+    Nif.nif_image_write_to_binary(vips_image)
   end
 
   @doc """
@@ -1335,17 +1338,18 @@ defmodule Vix.Vips.Image do
     try do
       case callback.(mut_image) do
         %MutableImage{pid: ^pid} ->
-          MutableImage.to_image(mut_image)
+          MutableImage.finalize(mut_image)
 
         :ok ->
-          MutableImage.to_image(mut_image)
+          MutableImage.finalize(mut_image)
 
         {:ok, result} ->
-          with {:ok, image} <- MutableImage.to_image(mut_image) do
+          with {:ok, image} <- MutableImage.finalize(mut_image) do
             {:ok, {image, result}}
           end
 
         {:error, reason} ->
+          MutableImage.stop(mut_image)
           {:error, reason}
 
         other ->
@@ -1353,8 +1357,15 @@ defmodule Vix.Vips.Image do
                 "mutate callback must return the mutated image, `:ok`, " <>
                   "`{:ok, result}` or `{:error, reason}`, got: #{inspect(other)}"
       end
-    after
-      MutableImage.stop(mut_image)
+    catch
+      kind, reason ->
+        try do
+          MutableImage.stop(mut_image)
+        catch
+          :exit, _ -> :ok
+        end
+
+        :erlang.raise(kind, reason, __STACKTRACE__)
     end
   end
 

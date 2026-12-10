@@ -14,4 +14,13 @@ defmodule Vix.Vips.BlobTest do
     blob = Blob.to_nif_term(<<1, 2, 3, 4>>, nil)
     assert <<1, 2, 3, 4>> == Blob.to_erl_term(blob)
   end
+
+  test "zero-copy large binary roundtrip (> 64 bytes)" do
+    large = :crypto.strong_rand_bytes(8192)
+    blob = Blob.to_nif_term(large, nil)
+
+    {:ok, gtype} = Vix.Nif.nif_g_type_from_instance(blob)
+    assert Vix.Nif.nif_g_type_name(gtype) == {:ok, "VipsBlob"}
+    assert ^large = Blob.to_erl_term(blob)
+  end
 end
