@@ -22,6 +22,8 @@ jobs:
             otp: 25.x
           - elixir: 1.19.x
             otp: 27.x
+          - elixir: 1.20.x
+            otp: 29.x
     steps:
       - uses: actions/checkout@v5
       - uses: erlef/setup-beam@v1
@@ -46,7 +48,7 @@ jobs:
       - run: |
           set -e
           mix deps.get
-          MIX_ENV=test mix test
+          VIX_COMPILATION_MODE=PRECOMPILED_LIBVIPS MIX_ENV=test mix test
       - name: Pre-compile NIF library
         run: |
           set -e
@@ -74,6 +76,8 @@ jobs:
             otp: 25.x
           - elixir: 1.19.x
             otp: 27.x
+          - elixir: 1.20.x
+            otp: 29.x
     steps:
       - uses: actions/checkout@v5
       - uses: erlef/setup-beam@v1
