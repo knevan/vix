@@ -1,0 +1,89 @@
+name: Sync Upstream
+
+on:
+  schedule:
+    # Run every 12 hours (00:00 and 12:00 UTC)
+    - cron: '0 */12 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Sync with upstream
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UPSTREAM_URL: https://github.com/akash-akya/vix.git
+          UPSTREAM_BRANCH: master
+          SYNC_BRANCH: sync/upstream
+          BASE_BRANCH: master
+        run: |
+          set -euo pipefail
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+          git remote add upstream "$UPSTREAM_URL"
+          git fetch upstream "$UPSTREAM_BRANCH"
+
+          ahead_of_base=$(git rev-list --count "origin/${BASE_BRANCH}..upstream/${UPSTREAM_BRANCH}")
+          if [ "$ahead_of_base" -eq 0 ]; then
+            echo "Already up to date with upstream/${UPSTREAM_BRANCH}."
+            exit 0
+          fi
+
+          pr_number=$(gh pr list --head "$SYNC_BRANCH" --base "$BASE_BRANCH" --state open --json number --jq '.[0].number // empty')
+
+          if [ -n "$pr_number" ] && git fetch origin "$SYNC_BRANCH" 2>/dev/null; then
+            git checkout -B "$SYNC_BRANCH" "origin/${SYNC_BRANCH}"
+            ahead_of_pr=$(git rev-list --count "HEAD..upstream/${UPSTREAM_BRANCH}")
+            if [ "$ahead_of_pr" -eq 0 ]; then
+              echo "Open PR #${pr_number} already includes the latest upstream/${UPSTREAM_BRANCH} commits."
+              exit 0
+            fi
+            force_push=false
+          else
+            git checkout -B "$SYNC_BRANCH" "origin/${BASE_BRANCH}"
+            force_push=true
+          fi
+
+          if ! git merge --no-edit "upstream/${UPSTREAM_BRANCH}"; then
+            git merge --abort || true
+            echo "::error::Merge conflict while syncing upstream/${UPSTREAM_BRANCH}. Please resolve manually."
+            exit 1
+          fi
+
+          if [ "$force_push" = true ]; then
+            git push -f origin "$SYNC_BRANCH"
+          else
+            git push origin "$SYNC_BRANCH"
+          fi
+
+          commits=$(git log --oneline --no-decorate -n 30 "origin/${BASE_BRANCH}..${SYNC_BRANCH}")
+          total_commits=$(git rev-list --count "origin/${BASE_BRANCH}..${SYNC_BRANCH}")
+
+          body=$(printf 'Automated sync of `%s` from [akash-akya/vix](%s).\n\n**%s commit(s)** ahead of `%s`:\n```\n%s\n```' \
+            "$UPSTREAM_BRANCH" "$UPSTREAM_URL" "$total_commits" "$BASE_BRANCH" "$commits")
+
+          if [ -n "$pr_number" ]; then
+            gh pr edit "$pr_number" --body "$body"
+            echo "Updated existing PR #${pr_number}."
+          else
+            gh pr create \
+              --base "$BASE_BRANCH" \
+              --head "$SYNC_BRANCH" \
+              --title "chore: sync upstream changes from akash-akya/vix" \
+              --body "$body"
+          fi
