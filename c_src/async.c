@@ -16,7 +16,7 @@
  * its reader, so slow readers never keep other jobs from running, and gets a
  * slot back before any pending job.
  *
- * Idle worker threads are cached up to MAX_IDLE_THREADS (with an idle timeout)
+ * Idle worker threads are cached up to max_idle_threads (with an idle timeout)
  * to avoid per-stream OS thread creation/join overhead. When no idle worker is
  * available (e.g. existing threads are parked in vix_async_wait), a new worker
  * thread is spawned elastically so stalled readers never block other streams.
@@ -25,9 +25,10 @@
 #define MAX_ARGC 3
 
 // the default number of dirty IO schedulers, which saves ran on before
-#define MAX_RUNNING_JOBS 10
-#define MAX_IDLE_THREADS MAX_RUNNING_JOBS
-#define IDLE_TIMEOUT_US (5 * G_USEC_PER_SEC)
+#define DEFAULT_MAX_RUNNING_JOBS 10
+#define MAX_RUNNING_JOBS_LIMIT 1024
+#define DEFAULT_IDLE_TIMEOUT_MS 5000
+#define MAX_IDLE_TIMEOUT_MS 86400000
 
 typedef struct {
   ErlNifEnv *env;
@@ -44,7 +45,10 @@ static GCond worker_wake;
 static GCond no_workers;
 static GQueue pending = G_QUEUE_INIT;
 static GQueue ready_jobs = G_QUEUE_INIT;
-static int slots = MAX_RUNNING_JOBS;
+static int max_running_jobs = DEFAULT_MAX_RUNNING_JOBS;
+static int max_idle_threads = DEFAULT_MAX_RUNNING_JOBS;
+static gint64 idle_timeout_us = (gint64)DEFAULT_IDLE_TIMEOUT_MS * 1000;
+static int slots = DEFAULT_MAX_RUNNING_JOBS;
 static int resuming;     // jobs that want their slot back
 static int jobs;         // pending or running
 static int worker_count; // live worker threads (running or idle)
@@ -175,13 +179,13 @@ static gpointer worker_main(gpointer data) {
       continue;
     }
 
-    if (stopping || idle_workers >= MAX_IDLE_THREADS) {
+    if (stopping || idle_timeout_us == 0 || idle_workers >= max_idle_threads) {
       g_mutex_unlock(&lock);
       break;
     }
 
     idle_workers++;
-    gint64 end_time = g_get_monotonic_time() + IDLE_TIMEOUT_US;
+    gint64 end_time = g_get_monotonic_time() + idle_timeout_us;
     job = NULL;
     while (!stopping) {
       if (!g_queue_is_empty(&ready_jobs)) {
@@ -259,7 +263,37 @@ void vix_async_stop(void) {
   g_mutex_unlock(&lock);
 }
 
-int vix_async_init(ErlNifEnv *env) {
+int vix_async_init(ErlNifEnv *env, const VixAsyncConfig *config) {
+  int running = config ? config->max_running_jobs : DEFAULT_MAX_RUNNING_JOBS;
+  int idle = config ? config->max_idle_threads : -1;
+  gint64 timeout_ms = config ? config->idle_timeout_ms : -1;
+
+  if (running < 1) {
+    running = DEFAULT_MAX_RUNNING_JOBS;
+  } else if (running > MAX_RUNNING_JOBS_LIMIT) {
+    running = MAX_RUNNING_JOBS_LIMIT;
+  }
+
+  if (idle < 0) {
+    idle = running;
+  } else if (idle > running) {
+    idle = running;
+  }
+
+  if (timeout_ms < 0) {
+    timeout_ms = DEFAULT_IDLE_TIMEOUT_MS;
+  } else if (timeout_ms > MAX_IDLE_TIMEOUT_MS) {
+    timeout_ms = MAX_IDLE_TIMEOUT_MS;
+  }
+
+  max_running_jobs = running;
+  max_idle_threads = idle;
+  idle_timeout_us = timeout_ms * 1000;
+  slots = max_running_jobs;
+  resuming = 0;
+  jobs = 0;
+  worker_count = 0;
+  idle_workers = 0;
   stopping = false;
   ATOM_VIX_RAISE = make_atom(env, "vix_raise");
   return 0;

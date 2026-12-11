@@ -66,6 +66,32 @@ static void load_windows_libvips_dll(void) {
 }
 #endif
 
+static int get_optional_int(ErlNifEnv *env, ERL_NIF_TERM map, const char *key,
+                            int default_value) {
+  ERL_NIF_TERM val;
+  int result;
+
+  if (enif_get_map_value(env, map, enif_make_atom(env, key), &val) &&
+      enif_get_int(env, val, &result)) {
+    return result;
+  }
+
+  return default_value;
+}
+
+static gint64 get_optional_int64(ErlNifEnv *env, ERL_NIF_TERM map,
+                                 const char *key, gint64 default_value) {
+  ERL_NIF_TERM val;
+  ErlNifSInt64 result;
+
+  if (enif_get_map_value(env, map, enif_make_atom(env, key), &val) &&
+      enif_get_int64(env, val, &result)) {
+    return (gint64)result;
+  }
+
+  return default_value;
+}
+
 static int on_load(ErlNifEnv *env, void **priv, ERL_NIF_TERM load_info) {
 #ifdef _WIN32
   load_windows_libvips_dll();
@@ -117,11 +143,21 @@ static int on_load(ErlNifEnv *env, void **priv, ERL_NIF_TERM load_info) {
   if (nif_pipe_init(env))
     return 1;
 
-  if (vix_async_init(env))
+  VixAsyncConfig async_config;
+  async_config.max_running_jobs =
+      get_optional_int(env, load_info, "async_max_running_jobs", 0);
+  async_config.max_idle_threads =
+      get_optional_int(env, load_info, "async_max_idle_threads", -1);
+  async_config.idle_timeout_ms =
+      get_optional_int64(env, load_info, "async_idle_timeout_ms", -1);
+
+  int cleanup_threads = get_optional_int(env, load_info, "cleanup_threads", 0);
+
+  if (vix_async_init(env, &async_config))
     return 1;
 
   // last, so a failed load never leaves the threads running
-  return vix_cleanup_start();
+  return vix_cleanup_start(cleanup_threads);
 }
 
 // The threads run code from this library, so stop them before it is unloaded

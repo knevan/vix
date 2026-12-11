@@ -15,7 +15,13 @@ ERL_NIF_TERM vix_async(ErlNifEnv *env, VixNif nif, int argc,
 /* g_cond_wait() for a job. Frees its slot for other jobs while it waits */
 void vix_async_wait(GCond *cond, GMutex *mutex);
 
-int vix_async_init(ErlNifEnv *env);
+typedef struct {
+  int max_running_jobs;
+  int max_idle_threads;
+  gint64 idle_timeout_ms;
+} VixAsyncConfig;
+
+int vix_async_init(ErlNifEnv *env, const VixAsyncConfig *config);
 void vix_async_stop(void);
 
 #endif

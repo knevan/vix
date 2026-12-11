@@ -306,12 +306,70 @@ defmodule Vix.Nif do
     end
   end
 
-  @spec load_config :: map
-  defp load_config do
-    %{nif_logger_level: nif_logger_level()}
+  @default_cleanup_threads 2
+  @max_cleanup_threads 32
+  @default_max_running_jobs 10
+  @max_running_jobs_limit 1024
+  @default_idle_timeout_ms 5_000
+  @max_idle_timeout_ms 86_400_000
+
+  @spec load_config() :: map()
+  def load_config do
+    async_pool = Application.get_env(:vix, :async_pool)
+
+    max_running_jobs =
+      async_pool
+      |> get_opt(:max_running_jobs)
+      |> clamp_positive_int(@default_max_running_jobs, @max_running_jobs_limit)
+
+    max_idle_threads =
+      async_pool
+      |> get_opt(:max_idle_threads)
+      |> clamp_non_neg_int(max_running_jobs, max_running_jobs)
+
+    idle_timeout_ms =
+      async_pool
+      |> get_opt(:idle_timeout_ms)
+      |> clamp_non_neg_int(@default_idle_timeout_ms, @max_idle_timeout_ms)
+
+    %{
+      nif_logger_level: nif_logger_level(),
+      cleanup_threads: cleanup_threads(),
+      async_max_running_jobs: max_running_jobs,
+      async_max_idle_threads: max_idle_threads,
+      async_idle_timeout_ms: idle_timeout_ms
+    }
   end
 
-  @spec nif_logger_level :: :error | :warning | :none
+  defp cleanup_threads do
+    clamp_positive_int(
+      Application.get_env(:vix, :cleanup_threads),
+      @default_cleanup_threads,
+      @max_cleanup_threads
+    )
+  end
+
+  defp get_opt(opts, key) when is_map(opts), do: Map.get(opts, key)
+
+  defp get_opt(opts, key) when is_list(opts) do
+    if Keyword.keyword?(opts), do: Keyword.get(opts, key), else: nil
+  end
+
+  defp get_opt(_opts, _key), do: nil
+
+  defp clamp_positive_int(val, _default, max_val) when is_integer(val) and val >= 1 do
+    min(val, max_val)
+  end
+
+  defp clamp_positive_int(_val, default, _max_val), do: default
+
+  defp clamp_non_neg_int(val, _default, max_val) when is_integer(val) and val >= 0 do
+    min(val, max_val)
+  end
+
+  defp clamp_non_neg_int(_val, default, _max_val), do: default
+
+  @spec nif_logger_level() :: :error | :warning | :none
   defp nif_logger_level do
     case Application.get_env(:vix, :nif_logger_level) do
       level when level in [:error, :warning] ->
