@@ -4,6 +4,7 @@ on:
     branches: [master, dev]
   pull_request:
     branches: [master, dev]
+    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,6 +13,10 @@ concurrency:
   cancel-in-progress: true
 jobs:
   linux:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'run-ci') ||
+      (github.event.action != 'labeled' && (github.head_ref != 'sync/upstream' || contains(github.event.pull_request.labels.*.name, 'run-ci')))
     runs-on: ubuntu-24.04
     name: Test Compiled - Elixir ${{matrix.elixir}} / OTP ${{matrix.otp}}
     timeout-minutes: 45
@@ -112,6 +117,10 @@ jobs:
       - run: mix test --trace
 
   linux-precompiled-libvips:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'run-ci') ||
+      (github.event.action != 'labeled' && (github.head_ref != 'sync/upstream' || contains(github.event.pull_request.labels.*.name, 'run-ci')))
     runs-on: ubuntu-24.04
     name: Test Pre-compiled libvips - Elixir ${{matrix.elixir}} / OTP ${{matrix.otp}}
     timeout-minutes: 30
@@ -146,6 +155,10 @@ jobs:
       - run: mix test --trace
 
   linux-precompiled:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'run-ci') ||
+      (github.event.action != 'labeled' && (github.head_ref != 'sync/upstream' || contains(github.event.pull_request.labels.*.name, 'run-ci')))
     runs-on: ubuntu-24.04
     name: Test Pre-compiled - Elixir ${{matrix.elixir}} / OTP ${{matrix.otp}}
     timeout-minutes: 30
@@ -184,6 +197,10 @@ jobs:
       - run: mix test --trace
 
   linux-precompiled-arm:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'run-ci') ||
+      (github.event.action != 'labeled' && (github.head_ref != 'sync/upstream' || contains(github.event.pull_request.labels.*.name, 'run-ci')))
     runs-on: ubuntu-24.04
     name: Test Pre-compiled ARM
     timeout-minutes: 60
@@ -225,6 +242,10 @@ jobs:
             "
 
   windows-precompiled-libvips:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'run-ci') ||
+      (github.event.action != 'labeled' && (github.head_ref != 'sync/upstream' || contains(github.event.pull_request.labels.*.name, 'run-ci')))
     runs-on: windows-latest
     name: Test Windows Pre-compiled libvips - Elixir ${{matrix.elixir}} / OTP ${{matrix.otp}}
     timeout-minutes: 30
@@ -276,6 +297,10 @@ jobs:
           mix precompile
 
   lint:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'run-ci') ||
+      (github.event.action != 'labeled' && (github.head_ref != 'sync/upstream' || contains(github.event.pull_request.labels.*.name, 'run-ci')))
     runs-on: ubuntu-24.04
     name: Lint & Type Check
     timeout-minutes: 30
