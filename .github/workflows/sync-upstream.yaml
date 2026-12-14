@@ -124,6 +124,6 @@ jobs:
               --repo "$GH_REPO" \
               --base "$BASE_BRANCH" \
               --head "$SYNC_BRANCH" \
-              --title "chore: sync upstream changes from akash-akya/vix" \
+              --title "Sync upstream changes from akash-akya/vix" \
               --body "$body"
           fi
