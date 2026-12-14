@@ -33,6 +33,9 @@ defmodule Vix.Type do
 
   def supported?(type), do: impl(type) != :unsupported
 
+  @doc false
+  def module(type), do: impl(type)
+
   # TODO:
   # we check if enum_type is enum or not just by the name
   # convert type in nif itself, see `get_enum_as_atom`

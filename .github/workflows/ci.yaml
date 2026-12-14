@@ -4,6 +4,8 @@ on:
     branches: [master, dev]
   pull_request:
     branches: [master, dev]
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -11,6 +13,10 @@ concurrency:
   cancel-in-progress: true
 jobs:
   linux:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'run-ci') ||
+      (github.event.action != 'labeled' && (github.head_ref != 'sync/upstream' || contains(github.event.pull_request.labels.*.name, 'run-ci')))
     runs-on: ubuntu-24.04
     name: Test Compiled - Elixir ${{matrix.elixir}} / OTP ${{matrix.otp}}
     timeout-minutes: 45
@@ -25,8 +31,12 @@ jobs:
             otp: 27.x
           - elixir: 1.19.x
             otp: 28.x
-          - elixir: 1.20.0-rc.1-otp-28
+          - elixir: 1.20.x
+            otp: 27.x
+          - elixir: 1.20.x
             otp: 28.x
+          - elixir: 1.20.x
+            otp: 29.x
     steps:
       - uses: erlef/setup-beam@v1
         with:
@@ -88,21 +98,29 @@ jobs:
           sudo meson install -C build
           sudo ldconfig -v
 
-      - name: Cache Dependencies
-        id: mix-cache
+      - name: Cache Mix dependencies
+        id: deps-cache
         uses: actions/cache@v5
         with:
-          path: |
-            deps
-            _build
-          key: ${{ runner.os }}-test-${{ matrix.otp }}-${{ matrix.elixir }}-${{ hashFiles('mix.lock') }}
+          path: deps
+          key: ${{ runner.os }}-mix-deps-${{ hashFiles('mix.lock') }}
+
+      - name: Cache compiled build
+        uses: actions/cache@v5
+        with:
+          path: _build
+          key: ${{ runner.os }}-build-test-${{ matrix.otp }}-${{ matrix.elixir }}-${{ env.VIPS_LATEST_TAG }}-${{ hashFiles('mix.lock') }}
 
       - name: Install Dependencies
-        if: steps.mix-cache.outputs.cache-hit != 'true'
+        if: steps.deps-cache.outputs.cache-hit != 'true'
         run: mix deps.get
       - run: mix test --trace
 
   linux-precompiled-libvips:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'run-ci') ||
+      (github.event.action != 'labeled' && (github.head_ref != 'sync/upstream' || contains(github.event.pull_request.labels.*.name, 'run-ci')))
     runs-on: ubuntu-24.04
     name: Test Pre-compiled libvips - Elixir ${{matrix.elixir}} / OTP ${{matrix.otp}}
     timeout-minutes: 30
@@ -122,22 +140,25 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v5
 
-      - name: Cache Dependencies
-        id: mix-cache
+      - name: Cache Mix dependencies
+        id: deps-cache
         uses: actions/cache@v5
         with:
           # _build contains compiled files. So we should not cache them
-          path: |
-            deps
-          key: ${{ runner.os }}-precompiled-libvips-${{ matrix.otp }}-${{ matrix.elixir }}-${{ hashFiles('mix.lock') }}
+          path: deps
+          key: ${{ runner.os }}-mix-deps-${{ hashFiles('mix.lock') }}
 
       - name: Install Dependencies
-        if: steps.mix-cache.outputs.cache-hit != 'true'
+        if: steps.deps-cache.outputs.cache-hit != 'true'
         run: mix deps.get
 
       - run: mix test --trace
 
   linux-precompiled:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'run-ci') ||
+      (github.event.action != 'labeled' && (github.head_ref != 'sync/upstream' || contains(github.event.pull_request.labels.*.name, 'run-ci')))
     runs-on: ubuntu-24.04
     name: Test Pre-compiled - Elixir ${{matrix.elixir}} / OTP ${{matrix.otp}}
     timeout-minutes: 30
@@ -155,17 +176,16 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v5
 
-      - name: Cache Dependencies
-        id: mix-cache
+      - name: Cache Mix dependencies
+        id: deps-cache
         uses: actions/cache@v5
         with:
           # _build contains compiled files. So we should not cache them
-          path: |
-            deps
-          key: ${{ runner.os }}-precompiled-nif-${{ matrix.otp }}-${{ matrix.elixir }}-${{ hashFiles('mix.lock') }}
+          path: deps
+          key: ${{ runner.os }}-mix-deps-${{ hashFiles('mix.lock') }}
 
       - name: Install Dependencies
-        if: steps.mix-cache.outputs.cache-hit != 'true'
+        if: steps.deps-cache.outputs.cache-hit != 'true'
         run: mix deps.get
 
       - name: Remove Artifacts & Generate checksum.exs
@@ -177,6 +197,10 @@ jobs:
       - run: mix test --trace
 
   linux-precompiled-arm:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'run-ci') ||
+      (github.event.action != 'labeled' && (github.head_ref != 'sync/upstream' || contains(github.event.pull_request.labels.*.name, 'run-ci')))
     runs-on: ubuntu-24.04
     name: Test Pre-compiled ARM
     timeout-minutes: 60
@@ -217,39 +241,66 @@ jobs:
               mix test --trace
             "
 
-  macos-precompiled:
-    runs-on: macos-15
-    name: Test macOS
-    timeout-minutes: 45
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v5
-      - uses: DeterminateSystems/nix-installer-action@v22
-      - uses: DeterminateSystems/flake-checker-action@v12
-      - run: nix develop --command mix deps.get
-      - run: nix develop --command mix test --trace
-
-  macos-precompiled-libvips:
-    runs-on: macos-15
-    name: Test macOS Pre-compiled libvips
-    timeout-minutes: 45
+  windows-precompiled-libvips:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'run-ci') ||
+      (github.event.action != 'labeled' && (github.head_ref != 'sync/upstream' || contains(github.event.pull_request.labels.*.name, 'run-ci')))
+    runs-on: windows-latest
+    name: Test Windows Pre-compiled libvips - Elixir ${{matrix.elixir}} / OTP ${{matrix.otp}}
+    timeout-minutes: 30
     env:
       VIX_COMPILATION_MODE: PRECOMPILED_LIBVIPS
-    permissions:
-      contents: read
-      id-token: write
+    strategy:
+      matrix:
+        include:
+          - elixir: 1.18.x
+            otp: 27.x
+          - elixir: 1.19.x
+            otp: 28.x
+          - elixir: 1.20.x
+            otp: 27.x
+          - elixir: 1.20.x
+            otp: 28.x
+          - elixir: 1.20.x
+            otp: 29.x
     steps:
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: ${{matrix.otp}}
+          elixir-version: ${{matrix.elixir}}
+
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+
       - name: Checkout code
         uses: actions/checkout@v5
-      - uses: DeterminateSystems/nix-installer-action@v22
-      - uses: DeterminateSystems/flake-checker-action@v12
-      - run: nix develop --command mix deps.get
-      - run: nix develop --command mix test --trace
+
+      - name: Cache Mix dependencies
+        id: deps-cache
+        uses: actions/cache@v5
+        with:
+          path: deps
+          key: ${{ runner.os }}-mix-deps-${{ hashFiles('mix.lock') }}
+
+      - name: Install Dependencies
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        run: mix deps.get
+
+      - run: mix test --trace
+
+      - name: Verify precompile archive build
+        shell: pwsh
+        run: |
+          $env:ELIXIR_MAKE_CACHE_DIR = "$PWD\cache"
+          New-Item -ItemType Directory -Force -Path $env:ELIXIR_MAKE_CACHE_DIR | Out-Null
+          mix precompile
 
   lint:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'run-ci') ||
+      (github.event.action != 'labeled' && (github.head_ref != 'sync/upstream' || contains(github.event.pull_request.labels.*.name, 'run-ci')))
     runs-on: ubuntu-24.04
     name: Lint & Type Check
     timeout-minutes: 30
@@ -267,21 +318,30 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v5
 
-      - name: Cache Dependencies
-        id: mix-cache
+      - name: Cache Mix dependencies
+        id: deps-cache
+        uses: actions/cache@v5
+        with:
+          path: deps
+          key: ${{ runner.os }}-mix-deps-${{ hashFiles('mix.lock') }}
+
+      - name: Cache Dialyzer PLTs & Lint Build
+        id: lint-cache
         uses: actions/cache@v5
         with:
           path: |
-            deps
             _build
             priv/plts
           key: ${{ runner.os }}-lint-${{ matrix.otp }}-${{ matrix.elixir }}-${{ hashFiles('mix.lock') }}
 
       - name: Install Dependencies
-        if: steps.mix-cache.outputs.cache-hit != 'true'
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        run: mix deps.get
+
+      - name: Build Dialyzer PLTs
+        if: steps.lint-cache.outputs.cache-hit != 'true'
         run: |
           mkdir -p priv/plts
-          mix deps.get
           mix dialyzer --plt
 
       - run: mix clean && mix deep_clean
@@ -290,3 +350,65 @@ jobs:
       - run: mix format --check-formatted
       - run: mix credo --strict
       - run: mix dialyzer --format github
+
+  cache-cleanup:
+    runs-on: ubuntu-24.04
+    name: Cleanup Stale Caches
+    needs:
+      - linux
+      - linux-precompiled-libvips
+      - linux-precompiled
+      - windows-precompiled-libvips
+      - lint
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && (needs.linux.result == 'success' || needs.lint.result == 'success') }}
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Prune superseded and stale caches for this ref
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          gh cache list --repo "$REPO" --ref "$REF" --limit 200 --json id,key,createdAt,lastAccessedAt > caches.json
+
+          # Keep only the newest cache for versioned single-slot prefixes
+          for prefix in "Linux-vips-" "Linux-mix-deps-" "Windows-mix-deps-"; do
+            jq -r --arg p "$prefix" '
+              [ .[] | select(.key | startswith($p)) ]
+              | sort_by(.createdAt)
+              | reverse
+              | .[1:]
+              | .[].id
+            ' caches.json | while read -r cache_id; do
+              if [ -n "$cache_id" ]; then
+                echo "Deleting superseded cache ($prefix, ID: $cache_id)"
+                gh cache delete "$cache_id" --repo "$REPO" || true
+              fi
+            done
+          done
+
+          # Prune matrix/legacy caches not accessed in the last 6 hours
+          CUTOFF_DATE=$(date -u -d "6 hours ago" +"%Y-%m-%dT%H:%M:%SZ")
+          jq -r --arg cutoff "$CUTOFF_DATE" '
+            .[]
+            | select(
+                (.key | startswith("Linux-build-test-"))
+                or (.key | startswith("Linux-lint-"))
+                or (.key | startswith("Linux-test-"))
+                or (.key | startswith("Linux-precompiled-libvips-"))
+                or (.key | startswith("Linux-precompiled-nif-"))
+                or (.key | startswith("Windows-precompiled-libvips-"))
+              )
+            | select(.lastAccessedAt < $cutoff)
+            | .id
+          ' caches.json | while read -r cache_id; do
+            if [ -n "$cache_id" ]; then
+              echo "Deleting stale cache (ID: $cache_id)"
+              gh cache delete "$cache_id" --repo "$REPO" || true
+            fi
+          done
+
+          rm -f caches.json

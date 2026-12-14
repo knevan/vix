@@ -1,0 +1,28 @@
+# Windows NMake wrapper mirroring Makefile
+
+!IFDEF ERTS_INCLUDE_DIR
+all:
+	@cd c_src && $(MAKE) /NOLOGO /F Makefile.win all
+
+clean:
+	@cd c_src && $(MAKE) /NOLOGO /F Makefile.win clean
+
+clean_precompiled_libvips:
+	@cd c_src && $(MAKE) /NOLOGO /F Makefile.win clean_precompiled_libvips
+
+deep_clean:
+	@cd c_src && $(MAKE) /NOLOGO /F Makefile.win clean_precompiled_libvips
+!ELSE
+all:
+	@mix compile
+
+clean:
+	@mix clean
+
+clean_precompiled_libvips:
+	@cd c_src && $(MAKE) /NOLOGO /F Makefile.win clean_precompiled_libvips
+
+deep_clean:
+	@mix clean
+	@cd c_src && $(MAKE) /NOLOGO /F Makefile.win clean_precompiled_libvips
+!ENDIF

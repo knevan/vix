@@ -4,7 +4,7 @@
 #include <glib-object.h>
 
 /* Stops any threads it started if it fails */
-int vix_cleanup_start(void);
+int vix_cleanup_start(int num_threads);
 
 /* Frees the queued values. Call only when nothing can queue more */
 void vix_cleanup_stop(void);

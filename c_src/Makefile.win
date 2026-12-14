@@ -1,0 +1,109 @@
+# Windows NMake build file for Vix NIF (MSVC)
+
+!IFNDEF MIX_APP_PATH
+MIX_APP_PATH = ..
+!ENDIF
+
+PREFIX = $(MIX_APP_PATH)\priv
+PREFIX_WIN = $(PREFIX:/=\)
+VIX = $(PREFIX)\vix.dll
+VIX_WIN = $(VIX:/=\)
+
+!IFNDEF VIX_COMPILATION_MODE
+VIX_COMPILATION_MODE = PRECOMPILED_NIF_AND_LIBVIPS
+!ENDIF
+
+!IF "$(VIX_COMPILATION_MODE)" != "PRECOMPILED_NIF_AND_LIBVIPS" && \
+    "$(VIX_COMPILATION_MODE)" != "PRECOMPILED_LIBVIPS" && \
+    "$(VIX_COMPILATION_MODE)" != "PLATFORM_PROVIDED_LIBVIPS"
+!ERROR Invalid VIX_COMPILATION_MODE '$(VIX_COMPILATION_MODE)'. Valid modes: PRECOMPILED_NIF_AND_LIBVIPS PRECOMPILED_LIBVIPS PLATFORM_PROVIDED_LIBVIPS
+!ENDIF
+
+!IFNDEF CC
+CC = cl.exe
+!ENDIF
+
+CFLAGS = /nologo /O2 /MD /W3 /std:c11 /D_CRT_SECURE_NO_WARNINGS
+CFLAGS = $(CFLAGS) /I"$(ERTS_INCLUDE_DIR)" /I"$(ERL_INTERFACE_INCLUDE_DIR)" /I"."
+
+!IF "$(VIX_COMPILATION_MODE)" == "PLATFORM_PROVIDED_LIBVIPS"
+!IFNDEF VIX_LIBVIPS_PREFIX
+!ERROR VIX_LIBVIPS_PREFIX must be set when VIX_COMPILATION_MODE=PLATFORM_PROVIDED_LIBVIPS on Windows
+!ENDIF
+CFLAGS = $(CFLAGS) /I"$(VIX_LIBVIPS_PREFIX)\include" /I"$(VIX_LIBVIPS_PREFIX)\include\glib-2.0" /I"$(VIX_LIBVIPS_PREFIX)\lib\glib-2.0\include"
+LDLIBS = "$(VIX_LIBVIPS_PREFIX)\lib\libvips.lib"
+PRECOMPILED_LIBVIPS_PREREQUISITE =
+!ELSE
+PRECOMPILED_LIBVIPS_PATH = $(PREFIX)\precompiled_libvips
+PRECOMPILED_LIBVIPS_PREREQUISITE = $(PRECOMPILED_LIBVIPS_PATH)\lib\libvips.lib
+CFLAGS = $(CFLAGS) /I"$(PRECOMPILED_LIBVIPS_PATH)\include" /I"$(PRECOMPILED_LIBVIPS_PATH)\include\glib-2.0" /I"$(PRECOMPILED_LIBVIPS_PATH)\lib\glib-2.0\include"
+LDLIBS = "$(PRECOMPILED_LIBVIPS_PATH)\lib\libvips.lib"
+!ENDIF
+
+OBJS = \
+	async.obj \
+	cleanup.obj \
+	pipe.obj \
+	utils.obj \
+	vips_boxed.obj \
+	vips_foreign.obj \
+	vips_image.obj \
+	vips_interpolate.obj \
+	vips_operation.obj \
+	vix.obj \
+	g_object\g_boxed.obj \
+	g_object\g_object.obj \
+	g_object\g_param_spec.obj \
+	g_object\g_type.obj \
+	g_object\g_value.obj
+
+all: check-env $(VIX)
+	@echo Build complete: $(VIX)
+
+check-env:
+!IFNDEF ERTS_INCLUDE_DIR
+	@echo Error: ERTS_INCLUDE_DIR not set
+	@exit 1
+!ENDIF
+!IFNDEF ERL_INTERFACE_INCLUDE_DIR
+	@echo Error: ERL_INTERFACE_INCLUDE_DIR not set
+	@exit 1
+!ENDIF
+!IFNDEF ERL_INTERFACE_LIB_DIR
+	@echo Error: ERL_INTERFACE_LIB_DIR not set
+	@exit 1
+!ENDIF
+
+$(PREFIX_WIN):
+	@if not exist "$(PREFIX_WIN)" mkdir "$(PREFIX_WIN)"
+
+!IF "$(PRECOMPILED_LIBVIPS_PREREQUISITE)" != ""
+$(OBJS): $(PRECOMPILED_LIBVIPS_PREREQUISITE)
+
+$(PRECOMPILED_LIBVIPS_PREREQUISITE):
+	@echo Setting up precompiled libvips...
+	@if not exist "$(PREFIX_WIN)" mkdir "$(PREFIX_WIN)"
+	@elixir ..\build_scripts\precompiler.exs "$(PREFIX)"
+!ENDIF
+
+.c.obj:
+	$(CC) $(CFLAGS) /c /Fo$@ $<
+
+{g_object}.c{g_object}.obj:
+	$(CC) $(CFLAGS) /c /Fo$@ $<
+
+$(VIX): $(PREFIX_WIN) $(PRECOMPILED_LIBVIPS_PREREQUISITE) $(OBJS)
+	$(CC) /nologo /MD /LD $(OBJS) $(LDLIBS) delayimp.lib /Fe"$(VIX)" /link /DELAYLOAD:libvips-42.dll /IMPLIB:"vix.lib"
+
+clean:
+	@echo Cleaning build artifacts...
+	@if exist "$(VIX_WIN)" del /Q "$(VIX_WIN)"
+	@for %%f in ($(OBJS)) do @if exist "%%f" del /Q "%%f"
+	@if exist "vix.lib" del /Q "vix.lib"
+	@if exist "vix.exp" del /Q "vix.exp"
+
+clean_precompiled_libvips: clean
+	@echo Cleaning precompiled libvips...
+	@if exist "$(PREFIX_WIN)\sharp-libvips-*.tar.gz" del /Q "$(PREFIX_WIN)\sharp-libvips-*.tar.gz"
+	@if exist "$(PREFIX_WIN)\libvips-*.tar.gz" del /Q "$(PREFIX_WIN)\libvips-*.tar.gz"
+	@if exist "$(PREFIX_WIN)\precompiled_libvips" rmdir /S /Q "$(PREFIX_WIN)\precompiled_libvips"

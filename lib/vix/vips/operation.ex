@@ -118,40 +118,52 @@ defmodule Vix.Vips.Operation do
     } = spec = operation_args_spec(name)
 
     func_name = function_name(name)
-    in_req_spec = normalize_input_variable_names(in_req_spec)
+    in_req_doc_spec = normalize_input_variable_names(in_req_spec)
 
     req_params =
-      Enum.map(in_req_spec, fn param ->
+      Enum.map(in_req_doc_spec, fn param ->
         param.param_name
         |> String.to_atom()
         |> Macro.var(__MODULE__)
       end)
 
+    req_terms_ast = required_input_terms_ast(in_req_spec, req_params)
+    nif_args_var = Macro.var(:nif_args, __MODULE__)
+    call_ast = nif_call_ast(name, nif_args_var, spec)
+
     @doc """
-    #{prepare_doc(name, desc, in_req_spec, in_opt_spec, out_req_spec, out_opt_spec)}
+    #{prepare_doc(name, desc, in_req_doc_spec, in_opt_spec, out_req_spec, out_opt_spec)}
     """
-    @spec unquote(func_typespec(func_name, in_req_spec, in_opt_spec, out_req_spec, out_opt_spec))
+    @spec unquote(
+            func_typespec(func_name, in_req_doc_spec, in_opt_spec, out_req_spec, out_opt_spec)
+          )
     if in_opt_spec == [] do
       # operations without optional arguments
       def unquote(func_name)(unquote_splicing(req_params)) do
-        operation_call(unquote(name), unquote(req_params), [], unquote(Macro.escape(spec)))
+        unquote(nif_args_var) = unquote(req_terms_ast)
+        unquote(call_ast)
       end
     else
+      opt_map_ast = Macro.escape(spec.in_opt_atom_map)
+
       # operations with optional arguments
       def unquote(func_name)(unquote_splicing(req_params), optional \\ []) do
-        operation_call(unquote(name), unquote(req_params), optional, unquote(Macro.escape(spec)))
+        unquote(nif_args_var) =
+          optional_to_nif_terms(optional, unquote(opt_map_ast), unquote(req_terms_ast))
+
+        unquote(call_ast)
       end
     end
 
     bang_func_name = function_name(String.to_atom(name <> "!"))
 
     @doc """
-    #{prepare_doc(name, desc, in_req_spec, in_opt_spec, out_req_spec, out_opt_spec)}
+    #{prepare_doc(name, desc, in_req_doc_spec, in_opt_spec, out_req_spec, out_opt_spec)}
     """
     @spec unquote(
             bang_func_typespec(
               bang_func_name,
-              in_req_spec,
+              in_req_doc_spec,
               in_opt_spec,
               out_req_spec,
               out_opt_spec

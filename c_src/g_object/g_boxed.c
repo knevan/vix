@@ -1,4 +1,5 @@
 #include <glib-object.h>
+#include <vips/vips.h>
 
 #include "../cleanup.h"
 #include "../utils.h"
@@ -7,6 +8,11 @@
 #include "g_object.h"
 
 ErlNifResourceType *G_BOXED_RT;
+
+static GType TYPE_ARRAY_INT;
+static GType TYPE_ARRAY_DOUBLE;
+static GType TYPE_REF_STRING;
+static GType TYPE_BLOB;
 
 bool erl_term_to_g_boxed(ErlNifEnv *env, ERL_NIF_TERM term, gpointer *ptr) {
   GBoxedResource *boxed_r = NULL;
@@ -50,11 +56,24 @@ ERL_NIF_TERM boxed_to_erl_term(ErlNifEnv *env, gpointer ptr, GType type) {
 static void g_boxed_dtor(ErlNifEnv *env, void *obj) {
   GBoxedResource *boxed_r = (GBoxedResource *)obj;
 
-  if (boxed_r->boxed_ptr != NULL)
-    vix_cleanup_boxed(boxed_r->boxed_type, boxed_r->boxed_ptr);
+  if (boxed_r->boxed_ptr != NULL) {
+    GType type = boxed_r->boxed_type;
+
+    if (type == TYPE_ARRAY_INT || type == TYPE_ARRAY_DOUBLE ||
+        type == TYPE_REF_STRING || type == TYPE_BLOB) {
+      g_boxed_free(type, boxed_r->boxed_ptr);
+    } else {
+      vix_cleanup_boxed(type, boxed_r->boxed_ptr);
+    }
+  }
 }
 
 int nif_g_boxed_init(ErlNifEnv *env) {
+  TYPE_ARRAY_INT = VIPS_TYPE_ARRAY_INT;
+  TYPE_ARRAY_DOUBLE = VIPS_TYPE_ARRAY_DOUBLE;
+  TYPE_REF_STRING = VIPS_TYPE_REF_STRING;
+  TYPE_BLOB = VIPS_TYPE_BLOB;
+
   G_BOXED_RT = enif_open_resource_type(
       env, NULL, "g_boxed_resource", (ErlNifResourceDtor *)g_boxed_dtor,
       ERL_NIF_RT_CREATE | ERL_NIF_RT_TAKEOVER, NULL);
