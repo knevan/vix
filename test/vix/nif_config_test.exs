@@ -272,6 +272,39 @@ defmodule Vix.NifConfigTest do
 
       assert {"ok", 0} = run_in_fresh_vm(script)
     end
+
+    if @precompiled_nif_mode do
+      @tag skip: "requires NIF compiled from current source"
+    end
+
+    test "concurrent small saves with zero idle cache join threads cleanly" do
+      script = """
+      Application.put_env(:vix, :async_pool,
+        max_running_jobs: 10,
+        max_idle_threads: 0,
+        idle_timeout_ms: 0
+      )
+
+      image = Vix.Vips.Operation.black!(64, 64, bands: 3)
+
+      1..16
+      |> Task.async_stream(
+        fn _ ->
+          Enum.each(1..50, fn _ ->
+            <<137, "PNG", _::binary>> =
+              Vix.Vips.Image.write_to_stream(image, ".png") |> Enum.into(<<>>)
+          end)
+        end,
+        max_concurrency: 16,
+        timeout: 15_000
+      )
+      |> Enum.each(fn {:ok, :ok} -> :ok end)
+
+      IO.write("ok")
+      """
+
+      assert {"ok", 0} = run_in_fresh_vm(script)
+    end
   end
 
   defp run_in_fresh_vm(script) do
