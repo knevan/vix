@@ -105,3 +105,38 @@ jobs:
           overwrite_files: true
           files: |
             cache/*.tar.gz
+
+  release:
+    needs: [linux, windows]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Ignore detailed commits from upstream sync merges
+        shell: bash
+        run: |
+          set -euo pipefail
+          : > .cliffignore
+          while IFS= read -r sha; do
+            [ -z "$sha" ] && continue
+            git rev-list "${sha}^1..${sha}^2" >> .cliffignore
+          done < <(git log --merges --first-parent -n 30 -E --grep='sync/upstream|sync upstream' --format='%H' "${GITHUB_REF_NAME}")
+
+      - name: Generate release notes
+        id: git-cliff
+        uses: orhun/git-cliff-action@v4
+        with:
+          config: cliff.toml
+          args: --latest
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Update GitHub Release notes
+        uses: softprops/action-gh-release@v2
+        with:
+          body: ${{ steps.git-cliff.outputs.content }}
