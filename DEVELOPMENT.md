@@ -91,7 +91,7 @@ precompiled_libvips/lib/libvips-cpp.so.*
 precompiled_libvips/lib/libvips-cpp.*.dylib
 ```
 
-For Windows (`MSVC`), Vix links against `libvips.lib` with Control Flow Guard (`/guard:cf` / `/GUARD:CF`), copies `libvips-42.dll` beside `vix.dll` in `priv/`, and loads `vix.dll` by native absolute path in `Vix.Nif.load_nifs/0`. Building from source on Windows requires Visual Studio Build Tools (`cl.exe` and `nmake.exe`):
+For Windows (`MSVC`), Vix links against `libvips.lib` with Control Flow Guard (`/guard:cf` / `/GUARD:CF`), copies `libvips-42.dll` beside `vix.dll` in `priv/`, and loads `vix.dll` by native absolute path in `lib/vix/nif.ex`. Building from source on Windows requires Visual Studio Build Tools (`cl.exe` and `nmake.exe`):
 
 ```powershell
 $env:VIX_COMPILATION_MODE = "PRECOMPILED_LIBVIPS"
