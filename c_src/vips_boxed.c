@@ -15,12 +15,14 @@ VipsArrayInt *vix_erl_list_to_vips_int_array(ErlNifEnv *env,
   ERL_NIF_TERM head, tail;
   VipsArrayInt *vips_array = NULL;
 
-  if (!enif_get_list_length(env, list, &length)) {
+  if (!enif_get_list_length(env, list, &length) || length > G_MAXINT) {
     error("Failed to get list length");
     return NULL;
   }
 
-  array = length <= STACK_ARRAY_SIZE ? stack_buf : g_new(int, length);
+  array = length <= STACK_ARRAY_SIZE ? stack_buf : g_try_new(int, length);
+  if (length && !array)
+    return NULL;
   tail = list;
 
   for (unsigned int i = 0; i < length; i++) {
@@ -52,12 +54,14 @@ VipsArrayDouble *vix_erl_list_to_vips_double_array(ErlNifEnv *env,
   ERL_NIF_TERM head, tail;
   VipsArrayDouble *vips_array = NULL;
 
-  if (!enif_get_list_length(env, list, &length)) {
+  if (!enif_get_list_length(env, list, &length) || length > G_MAXINT) {
     error("Failed to get list length");
     return NULL;
   }
 
-  array = length <= STACK_ARRAY_SIZE ? stack_buf : g_new(double, length);
+  array = length <= STACK_ARRAY_SIZE ? stack_buf : g_try_new(double, length);
+  if (length && !array)
+    return NULL;
   tail = list;
 
   for (unsigned int i = 0; i < length; i++) {
@@ -89,12 +93,15 @@ VipsArrayImage *vix_erl_list_to_vips_image_array(ErlNifEnv *env,
   ERL_NIF_TERM head, tail;
   VipsArrayImage *vips_array = NULL;
 
-  if (!enif_get_list_length(env, list, &length)) {
+  if (!enif_get_list_length(env, list, &length) || length > G_MAXINT) {
     error("Failed to get list length");
     return NULL;
   }
 
-  array = length <= STACK_ARRAY_SIZE ? stack_buf : g_new(VipsImage *, length);
+  array =
+      length <= STACK_ARRAY_SIZE ? stack_buf : g_try_new(VipsImage *, length);
+  if (length && !array)
+    return NULL;
   tail = list;
 
   for (unsigned int i = 0; i < length; i++) {
@@ -103,7 +110,8 @@ VipsArrayImage *vix_erl_list_to_vips_image_array(ErlNifEnv *env,
       goto cleanup;
     }
 
-    if (!erl_term_to_g_object(env, head, (GObject **)&array[i])) {
+    array[i] = erl_term_to_g_object(env, head, VIPS_TYPE_IMAGE);
+    if (!array[i]) {
       error("failed to get VipsImage");
       goto cleanup;
     }
@@ -122,7 +130,6 @@ ERL_NIF_TERM nif_int_array(ErlNifEnv *env, int argc,
                            const ERL_NIF_TERM argv[]) {
   ASSERT_ARGC(argc, 1);
 
-  GBoxedResource *boxed_r;
   VipsArrayInt *vips_array;
   ERL_NIF_TERM ret;
   ErlNifTime start;
@@ -130,19 +137,9 @@ ERL_NIF_TERM nif_int_array(ErlNifEnv *env, int argc,
   start = enif_monotonic_time(ERL_NIF_USEC);
 
   vips_array = vix_erl_list_to_vips_int_array(env, argv[0]);
-  if (!vips_array) {
-    ret = enif_make_badarg(env);
-    goto exit;
-  }
+  ret = vips_array ? boxed_to_erl_term(env, vips_array, VIPS_TYPE_ARRAY_INT)
+                   : enif_make_badarg(env);
 
-  boxed_r = enif_alloc_resource(G_BOXED_RT, sizeof(GBoxedResource));
-  boxed_r->boxed_type = VIPS_TYPE_ARRAY_INT;
-  boxed_r->boxed_ptr = vips_array;
-
-  ret = enif_make_resource(env, boxed_r);
-  enif_release_resource(boxed_r);
-
-exit:
   notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
   return ret;
 }
@@ -151,7 +148,6 @@ ERL_NIF_TERM nif_double_array(ErlNifEnv *env, int argc,
                               const ERL_NIF_TERM argv[]) {
   ASSERT_ARGC(argc, 1);
 
-  GBoxedResource *boxed_r;
   VipsArrayDouble *vips_array;
   ERL_NIF_TERM ret;
   ErlNifTime start;
@@ -159,19 +155,9 @@ ERL_NIF_TERM nif_double_array(ErlNifEnv *env, int argc,
   start = enif_monotonic_time(ERL_NIF_USEC);
 
   vips_array = vix_erl_list_to_vips_double_array(env, argv[0]);
-  if (!vips_array) {
-    ret = enif_make_badarg(env);
-    goto exit;
-  }
+  ret = vips_array ? boxed_to_erl_term(env, vips_array, VIPS_TYPE_ARRAY_DOUBLE)
+                   : enif_make_badarg(env);
 
-  boxed_r = enif_alloc_resource(G_BOXED_RT, sizeof(GBoxedResource));
-  boxed_r->boxed_type = VIPS_TYPE_ARRAY_DOUBLE;
-  boxed_r->boxed_ptr = vips_array;
-
-  ret = enif_make_resource(env, boxed_r);
-  enif_release_resource(boxed_r);
-
-exit:
   notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
   return ret;
 }
@@ -180,7 +166,6 @@ ERL_NIF_TERM nif_image_array(ErlNifEnv *env, int argc,
                              const ERL_NIF_TERM argv[]) {
   ASSERT_ARGC(argc, 1);
 
-  GBoxedResource *boxed_r;
   VipsArrayImage *vips_array;
   ERL_NIF_TERM ret;
   ErlNifTime start;
@@ -188,19 +173,9 @@ ERL_NIF_TERM nif_image_array(ErlNifEnv *env, int argc,
   start = enif_monotonic_time(ERL_NIF_USEC);
 
   vips_array = vix_erl_list_to_vips_image_array(env, argv[0]);
-  if (!vips_array) {
-    ret = enif_make_badarg(env);
-    goto exit;
-  }
+  ret = vips_array ? boxed_to_erl_term(env, vips_array, VIPS_TYPE_ARRAY_IMAGE)
+                   : enif_make_badarg(env);
 
-  boxed_r = enif_alloc_resource(G_BOXED_RT, sizeof(GBoxedResource));
-  boxed_r->boxed_type = VIPS_TYPE_ARRAY_IMAGE;
-  boxed_r->boxed_ptr = vips_array;
-
-  ret = enif_make_resource(env, boxed_r);
-  enif_release_resource(boxed_r);
-
-exit:
   notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
   return ret;
 }
@@ -274,13 +249,11 @@ ERL_NIF_TERM nif_vips_ref_string(ErlNifEnv *env, int argc,
 
   start = enif_monotonic_time(ERL_NIF_USEC);
 
-  if (!enif_inspect_iolist_as_binary(env, argv[0], &bin)) {
-    error("failed to get binary from erl term");
+  if (!inspect_string(env, argv[0], &bin)) {
     ret = enif_make_badarg(env);
     goto exit;
   }
 
-  // we ensure that data is appended with NULL while passing string from elixir
   vips_ref_string = vips_ref_string_new((const char *)bin.data);
 
   if (!vips_ref_string) {
@@ -307,8 +280,6 @@ ERL_NIF_TERM nif_vips_int_array_to_erl_list(ErlNifEnv *env, int argc,
 
   VipsArrayInt *int_array;
   ERL_NIF_TERM list;
-  ERL_NIF_TERM vips_array_term;
-  GType type;
   int *arr;
   int n;
   ErlNifTime start;
@@ -316,20 +287,9 @@ ERL_NIF_TERM nif_vips_int_array_to_erl_list(ErlNifEnv *env, int argc,
 
   start = enif_monotonic_time(ERL_NIF_USEC);
 
-  vips_array_term = argv[0];
-
-  if (!erl_term_boxed_type(env, vips_array_term, &type)) {
-    SET_ERROR_RESULT(env, "failed to get type of boxed term", res);
-    goto exit;
-  }
-
-  if (type != VIPS_TYPE_ARRAY_INT) {
+  int_array = erl_term_to_g_boxed(env, argv[0], VIPS_TYPE_ARRAY_INT);
+  if (!int_array) {
     SET_ERROR_RESULT(env, "term is not a VIPS_TYPE_ARRAY_INT", res);
-    goto exit;
-  }
-
-  if (!erl_term_to_g_boxed(env, vips_array_term, (gpointer *)&int_array)) {
-    SET_ERROR_RESULT(env, "failed to get boxed term", res);
     goto exit;
   }
 
@@ -357,8 +317,6 @@ ERL_NIF_TERM nif_vips_double_array_to_erl_list(ErlNifEnv *env, int argc,
 
   VipsArrayDouble *double_array;
   ERL_NIF_TERM list;
-  ERL_NIF_TERM vips_array_term;
-  GType type;
   double *arr;
   int n;
   ErlNifTime start;
@@ -366,20 +324,9 @@ ERL_NIF_TERM nif_vips_double_array_to_erl_list(ErlNifEnv *env, int argc,
 
   start = enif_monotonic_time(ERL_NIF_USEC);
 
-  vips_array_term = argv[0];
-
-  if (!erl_term_boxed_type(env, vips_array_term, &type)) {
-    SET_ERROR_RESULT(env, "failed to get type of boxed term", res);
-    goto exit;
-  }
-
-  if (type != VIPS_TYPE_ARRAY_DOUBLE) {
+  double_array = erl_term_to_g_boxed(env, argv[0], VIPS_TYPE_ARRAY_DOUBLE);
+  if (!double_array) {
     SET_ERROR_RESULT(env, "term is not a VIPS_TYPE_ARRAY_DOUBLE", res);
-    goto exit;
-  }
-
-  if (!erl_term_to_g_boxed(env, vips_array_term, (gpointer *)&double_array)) {
-    SET_ERROR_RESULT(env, "failed to get boxed term", res);
     goto exit;
   }
 
@@ -407,8 +354,6 @@ ERL_NIF_TERM nif_vips_image_array_to_erl_list(ErlNifEnv *env, int argc,
 
   VipsArrayImage *image_array;
   ERL_NIF_TERM list;
-  ERL_NIF_TERM vips_array_term;
-  GType type;
   VipsImage **arr;
   VipsImage *image;
   int n;
@@ -417,20 +362,9 @@ ERL_NIF_TERM nif_vips_image_array_to_erl_list(ErlNifEnv *env, int argc,
 
   start = enif_monotonic_time(ERL_NIF_USEC);
 
-  vips_array_term = argv[0];
-
-  if (!erl_term_boxed_type(env, vips_array_term, &type)) {
-    SET_ERROR_RESULT(env, "failed to get type of boxed term", res);
-    goto exit;
-  }
-
-  if (type != VIPS_TYPE_ARRAY_IMAGE) {
+  image_array = erl_term_to_g_boxed(env, argv[0], VIPS_TYPE_ARRAY_IMAGE);
+  if (!image_array) {
     SET_ERROR_RESULT(env, "term is not a VIPS_TYPE_ARRAY_IMAGE", res);
-    goto exit;
-  }
-
-  if (!erl_term_to_g_boxed(env, vips_array_term, (gpointer *)&image_array)) {
-    SET_ERROR_RESULT(env, "failed to get boxed term", res);
     goto exit;
   }
 
@@ -461,21 +395,14 @@ ERL_NIF_TERM nif_vips_blob_to_erl_binary(ErlNifEnv *env, int argc,
 
   GBoxedResource *boxed_r = NULL;
   VipsBlob *blob;
-  ERL_NIF_TERM vips_blob_term;
   ERL_NIF_TERM bin_term;
   size_t length;
   const void *blob_data;
   unsigned char *erl_bin_data;
   VixResult res;
 
-  vips_blob_term = argv[0];
-
-  if (!enif_get_resource(env, vips_blob_term, G_BOXED_RT, (void **)&boxed_r)) {
-    SET_ERROR_RESULT(env, "failed to get type of boxed term", res);
-    goto exit;
-  }
-
-  if (boxed_r->boxed_type != VIPS_TYPE_BLOB) {
+  if (!enif_get_resource(env, argv[0], G_BOXED_RT, (void **)&boxed_r) ||
+      boxed_r->boxed_type != VIPS_TYPE_BLOB) {
     SET_ERROR_RESULT(env, "term is not a VIPS_TYPE_BLOB", res);
     goto exit;
   }
@@ -506,9 +433,7 @@ ERL_NIF_TERM nif_vips_ref_string_to_erl_binary(ErlNifEnv *env, int argc,
   ASSERT_ARGC(argc, 1);
 
   VipsRefString *vips_ref_string;
-  ERL_NIF_TERM vips_ref_string_term;
   ERL_NIF_TERM bin_term;
-  GType type;
   size_t length;
   const char *string;
   unsigned char *erl_bin_data;
@@ -517,21 +442,9 @@ ERL_NIF_TERM nif_vips_ref_string_to_erl_binary(ErlNifEnv *env, int argc,
 
   start = enif_monotonic_time(ERL_NIF_USEC);
 
-  vips_ref_string_term = argv[0];
-
-  if (!erl_term_boxed_type(env, vips_ref_string_term, &type)) {
-    SET_ERROR_RESULT(env, "failed to get type of ref string term", res);
-    goto exit;
-  }
-
-  if (type != VIPS_TYPE_REF_STRING) {
+  vips_ref_string = erl_term_to_g_boxed(env, argv[0], VIPS_TYPE_REF_STRING);
+  if (!vips_ref_string) {
     SET_ERROR_RESULT(env, "term is not a VIPS_TYPE_REF_STRING", res);
-    goto exit;
-  }
-
-  if (!erl_term_to_g_boxed(env, vips_ref_string_term,
-                           (gpointer *)&vips_ref_string)) {
-    SET_ERROR_RESULT(env, "failed to get boxed term", res);
     goto exit;
   }
 

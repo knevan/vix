@@ -1,6 +1,7 @@
 #include "utils.h"
 #include <glib-object.h>
 #include <stdbool.h>
+#include <string.h>
 
 ErlNifResourceType *VIX_BINARY_RT;
 
@@ -68,6 +69,12 @@ ERL_NIF_TERM make_binary(ErlNifEnv *env, const char *str) {
   return bin;
 }
 
+// Elixir passes string iodata with a single trailing NUL.
+bool inspect_string(ErlNifEnv *env, ERL_NIF_TERM term, ErlNifBinary *bin) {
+  return enif_inspect_iolist_as_binary(env, term, bin) && bin->size > 0 &&
+         memchr(bin->data, 0, bin->size) == bin->data + bin->size - 1;
+}
+
 bool get_binary(ErlNifEnv *env, ERL_NIF_TERM bin_term, char *str,
                 size_t dest_size) {
   ErlNifBinary bin;
@@ -79,6 +86,11 @@ bool get_binary(ErlNifEnv *env, ERL_NIF_TERM bin_term, char *str,
 
   if (bin.size >= dest_size) {
     error("destination size is smaller than required");
+    return false;
+  }
+
+  if (bin.size && memchr(bin.data, 0, bin.size)) {
+    error("embedded NUL in string");
     return false;
   }
 

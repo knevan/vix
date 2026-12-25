@@ -1,0 +1,118 @@
+name: Windows x64
+on:
+  workflow_call:
+    inputs:
+      otp:
+        type: string
+        default: '28.x'
+      elixir:
+        type: string
+        default: '1.19.x'
+      release:
+        type: boolean
+        default: false
+      nif:
+        type: string
+        default: '2.17'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      ELIXIR_MAKE_CACHE_DIR: ${{ github.workspace }}\cache
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          otp-version: ${{ inputs.otp }}
+          elixir-version: ${{ inputs.elixir }}
+      - name: Set up x64 MSVC
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'MSVC build tools not found' }
+          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          Get-Command cl.exe, link.exe, nmake.exe
+          foreach ($name in 'PATH', 'INCLUDE', 'LIB', 'LIBPATH') {
+            "$name=$([Environment]::GetEnvironmentVariable($name))" >> $env:GITHUB_ENV
+          }
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !inputs.release }}
+        with:
+          path: |
+            deps
+            _build/test/lib/vix/vix_build/*.tar.gz
+          key: windows-x64-test-${{ hashFiles('mix.lock', 'build_scripts/precompiler.exs') }}
+      - run: mix deps.get --check-locked
+      - name: Test source build with bundled SDK
+        env:
+          VIX_COMPILATION_MODE: PRECOMPILED_LIBVIPS
+        run: mix test
+
+      - name: Test with an external SDK in a path containing spaces
+        if: ${{ !inputs.release }}
+        env:
+          MIX_BUILD_ROOT: _build_external
+          VIX_COMPILATION_MODE: PLATFORM_PROVIDED_LIBVIPS
+          VIX_LIBVIPS_PREFIX: ${{ runner.temp }}\Vix SDK
+        run: |
+          Move-Item _build/test/lib/vix/vix_build/precompiled_libvips $env:VIX_LIBVIPS_PREFIX
+          mix test
+
+      - name: Build release archive
+        env:
+          MIX_ENV: prod
+        run: |
+          $build = New-Item -ItemType Directory -Force _build/prod/lib/vix/vix_build
+          Copy-Item _build/test/lib/vix/vix_build/*.tar.gz $build.FullName
+          mix elixir_make.precompile
+
+      - name: Verify runtime files and ABI
+        env:
+          NIF_ABI: ${{ inputs.nif }}
+        run: |
+          $archives = @(Get-ChildItem cache -Filter '*.tar.gz')
+          if ($archives.Count -ne 1 -or $archives[0].Name -notlike "vix-nif-$env:NIF_ABI-x86_64-windows-msvc-*.tar.gz") {
+            throw "Unexpected Windows archive list: $archives"
+          }
+          $files = tar -tzf $archives[0].FullName
+          $expected = 'vix.dll', 'libvips-42.dll', 'LICENSE',
+                      'precompiled_libvips/THIRD-PARTY-NOTICES.md',
+                      'precompiled_libvips/versions.json'
+          if ($LASTEXITCODE -ne 0 -or (Compare-Object $expected $files)) {
+            throw "Unexpected archive contents: $files"
+          }
+
+      - name: Test installing the archive without a source build fallback
+        env:
+          MIX_BUILD_ROOT: _build_consumer
+          MAKE: no-source-build-allowed
+          VIX_COMPILATION_MODE: PRECOMPILED_NIF_AND_LIBVIPS
+        run: mix test
+
+      - name: Verify Control Flow Guard in the source and packaged NIFs
+        run: |
+          foreach ($root in '_build', '_build_consumer') {
+            $dll = "$root/test/lib/vix/priv/vix.dll"
+            $headers = dumpbin /headers /loadconfig $dll
+            if ($LASTEXITCODE -ne 0 -or !($headers -match 'CF Instrumented')) {
+              throw "Control Flow Guard is missing from $dll"
+            }
+          }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.release
+        with:
+          name: nif-Windows-${{ inputs.nif }}
+          path: |
+            cache/*.tar.gz*
+            checksum.exs
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
