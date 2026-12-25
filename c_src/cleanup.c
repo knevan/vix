@@ -10,7 +10,8 @@
  * GThreadPool would fit, but the bundled libvips does not export its APIs.
  */
 
-#define CLEANUP_THREADS 2
+#define DEFAULT_CLEANUP_THREADS 2
+#define MAX_CLEANUP_THREADS 32
 
 typedef enum { CLEANUP_OBJECT, CLEANUP_BOXED, CLEANUP_THREAD } CleanupKind;
 
@@ -21,7 +22,7 @@ typedef struct {
 } CleanupJob;
 
 static GAsyncQueue *cleanup_queue;
-static GThread *cleanup_threads[CLEANUP_THREADS];
+static GThread *cleanup_threads[MAX_CLEANUP_THREADS];
 static int cleanup_thread_count;
 
 /* Queued once per thread to stop it, after the jobs queued before it */
@@ -58,10 +59,17 @@ static void push_job(CleanupKind kind, GType boxed_type, gpointer ptr) {
   g_async_queue_push(cleanup_queue, job);
 }
 
-int vix_cleanup_start(void) {
-  cleanup_queue = g_async_queue_new();
+int vix_cleanup_start(int num_threads) {
+  if (num_threads < 1) {
+    num_threads = DEFAULT_CLEANUP_THREADS;
+  } else if (num_threads > MAX_CLEANUP_THREADS) {
+    num_threads = MAX_CLEANUP_THREADS;
+  }
 
-  for (int i = 0; i < CLEANUP_THREADS; i++) {
+  cleanup_queue = g_async_queue_new();
+  cleanup_thread_count = 0;
+
+  for (int i = 0; i < num_threads; i++) {
     cleanup_threads[i] =
         g_thread_try_new("vix-cleanup", cleanup_thread, NULL, NULL);
 

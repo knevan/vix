@@ -68,11 +68,16 @@ defmodule Vix.Vips.ArrayHelper do
         @impl Type
         def default(default), do: default
 
-        @impl Type
-        def to_nif_term(value, data) do
+        @doc false
+        def to_nif_list(value, data) do
           Enum.map(value, fn nested_value ->
             @nested_type.to_nif_term(nested_value, data)
           end)
+        end
+
+        @impl Type
+        def to_nif_term(value, data) do
+          to_nif_list(value, data)
           |> @to_nif_term.()
         end
 

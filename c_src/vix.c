@@ -17,6 +17,32 @@
 #include "vips_interpolate.h"
 #include "vips_operation.h"
 
+static int get_optional_int(ErlNifEnv *env, ERL_NIF_TERM map, const char *key,
+                            int default_value) {
+  ERL_NIF_TERM val;
+  int result;
+
+  if (enif_get_map_value(env, map, enif_make_atom(env, key), &val) &&
+      enif_get_int(env, val, &result)) {
+    return result;
+  }
+
+  return default_value;
+}
+
+static gint64 get_optional_int64(ErlNifEnv *env, ERL_NIF_TERM map,
+                                 const char *key, gint64 default_value) {
+  ERL_NIF_TERM val;
+  ErlNifSInt64 result;
+
+  if (enif_get_map_value(env, map, enif_make_atom(env, key), &val) &&
+      enif_get_int64(env, val, &result)) {
+    return (gint64)result;
+  }
+
+  return default_value;
+}
+
 static int on_load(ErlNifEnv *env, void **priv, ERL_NIF_TERM load_info) {
   if (VIPS_INIT("vix")) {
     error("Failed to initialize Vips");
@@ -64,11 +90,21 @@ static int on_load(ErlNifEnv *env, void **priv, ERL_NIF_TERM load_info) {
   if (nif_pipe_init(env))
     return 1;
 
-  if (vix_async_init(env))
+  VixAsyncConfig async_config;
+  async_config.max_running_jobs =
+      get_optional_int(env, load_info, "async_max_running_jobs", 0);
+  async_config.max_idle_threads =
+      get_optional_int(env, load_info, "async_max_idle_threads", -1);
+  async_config.idle_timeout_ms =
+      get_optional_int64(env, load_info, "async_idle_timeout_ms", -1);
+
+  int cleanup_threads = get_optional_int(env, load_info, "cleanup_threads", 0);
+
+  if (vix_async_init(env, &async_config))
     return 1;
 
   // last, so a failed load never leaves the threads running
-  return vix_cleanup_start();
+  return vix_cleanup_start(cleanup_threads);
 }
 
 // The threads run code from this library, so stop them before it is unloaded
@@ -77,7 +113,15 @@ static void on_unload(ErlNifEnv *env, void *priv) {
   vix_cleanup_stop();
 }
 
+static ERL_NIF_TERM nif_abi_version(ErlNifEnv *env, int argc,
+                                    const ERL_NIF_TERM argv[]) {
+  ASSERT_ARGC(argc, 0);
+  return enif_make_int(env, 1);
+}
+
 static ErlNifFunc nif_funcs[] = {
+    {"nif_abi_version", 0, nif_abi_version, 0},
+
     /* GObject */
     {"nif_g_object_type_name", 1, nif_g_object_type_name, 0},
 
@@ -91,16 +135,15 @@ static ErlNifFunc nif_funcs[] = {
     /* VipsImage */
     {"nif_image_new_from_file", 1, nif_image_new_from_file,
      ERL_NIF_DIRTY_JOB_IO_BOUND},
-    {"nif_image_new_from_image", 2, nif_image_new_from_image,
-     ERL_NIF_DIRTY_JOB_IO_BOUND},
+    {"nif_image_new_from_image", 2, nif_image_new_from_image, 0},
     {"nif_image_kill", 1, nif_image_kill, 0},
     {"nif_image_copy_memory", 1, nif_image_copy_memory,
-     ERL_NIF_DIRTY_JOB_IO_BOUND},
+     ERL_NIF_DIRTY_JOB_CPU_BOUND},
     {"nif_image_write_to_file", 2, nif_image_write_to_file,
      ERL_NIF_DIRTY_JOB_IO_BOUND},
     {"nif_image_write_to_buffer", 2, nif_image_write_to_buffer,
-     ERL_NIF_DIRTY_JOB_IO_BOUND},
-    {"nif_image_new", 0, nif_image_new, ERL_NIF_DIRTY_JOB_IO_BOUND},
+     ERL_NIF_DIRTY_JOB_CPU_BOUND},
+    {"nif_image_new", 0, nif_image_new, 0},
     {"nif_image_new_temp_file", 1, nif_image_new_temp_file,
      ERL_NIF_DIRTY_JOB_IO_BOUND},
     {"nif_image_new_matrix_from_array", 5, nif_image_new_matrix_from_array, 0},
@@ -108,12 +151,19 @@ static ErlNifFunc nif_funcs[] = {
     {"nif_image_get_header", 2, nif_image_get_header, 0},
     {"nif_image_get_as_string", 2, nif_image_get_as_string, 0},
     {"nif_image_hasalpha", 1, nif_image_hasalpha, 0},
+    {"nif_image_width", 1, nif_image_width, 0},
+    {"nif_image_height", 1, nif_image_height, 0},
+    {"nif_image_bands", 1, nif_image_bands, 0},
+    {"nif_image_shape", 1, nif_image_shape, 0},
+    {"nif_image_format", 1, nif_image_format, 0},
+    {"nif_image_interpretation", 1, nif_image_interpretation, 0},
+    {"nif_image_coding", 1, nif_image_coding, 0},
+    {"nif_image_headers", 1, nif_image_headers, 0},
     {"nif_source_new_from_binary", 1, nif_source_new_from_binary, 0},
     {"nif_image_new_from_source", 2, nif_image_new_from_source,
-     ERL_NIF_DIRTY_JOB_IO_BOUND},
+     ERL_NIF_DIRTY_JOB_CPU_BOUND},
     {"nif_image_to_target_async", 4, nif_image_to_target_async, 0},
-    {"nif_image_new_from_binary", 5, nif_image_new_from_binary,
-     ERL_NIF_DIRTY_JOB_IO_BOUND},
+    {"nif_image_new_from_binary", 5, nif_image_new_from_binary, 0},
     {"nif_image_write_to_binary", 1, nif_image_write_to_binary,
      ERL_NIF_DIRTY_JOB_CPU_BOUND},
     {"nif_image_write_area_to_binary", 2, nif_image_write_area_to_binary,
@@ -125,9 +175,10 @@ static ErlNifFunc nif_funcs[] = {
     {"nif_image_remove_metadata", 2, nif_image_remove_metadata, 0},
 
     /* VipsOperation */
-    /* should these be ERL_NIF_DIRTY_JOB_IO_BOUND? */
     {"nif_vips_operation_call", 2, nif_vips_operation_call,
      ERL_NIF_DIRTY_JOB_IO_BOUND},
+    {"nif_vips_operation_call_cpu", 2, nif_vips_operation_call,
+     ERL_NIF_DIRTY_JOB_CPU_BOUND},
     {"nif_vips_operation_call_async", 3, nif_vips_operation_call_async, 0},
     {"nif_vips_operation_get_arguments", 1, nif_vips_operation_get_arguments,
      ERL_NIF_DIRTY_JOB_CPU_BOUND},
@@ -173,14 +224,12 @@ static ErlNifFunc nif_funcs[] = {
      0},
 
     /* VipsForeign */
-    {"nif_foreign_find_load", 1, nif_foreign_find_load, 0},
-    {"nif_foreign_find_save", 1, nif_foreign_find_save, 0},
-    {"nif_foreign_find_load_buffer", 1, nif_foreign_find_load_buffer,
+    {"nif_foreign_find_load", 1, nif_foreign_find_load,
      ERL_NIF_DIRTY_JOB_IO_BOUND},
-    // it might read bytes form the file
+    {"nif_foreign_find_save", 1, nif_foreign_find_save, 0},
+    {"nif_foreign_find_load_buffer", 1, nif_foreign_find_load_buffer, 0},
     {"nif_foreign_find_save_buffer", 1, nif_foreign_find_save_buffer, 0},
-    {"nif_foreign_find_load_source", 1, nif_foreign_find_load_source,
-     ERL_NIF_DIRTY_JOB_IO_BOUND}, // it might read bytes from source
+    {"nif_foreign_find_load_source", 1, nif_foreign_find_load_source, 0},
     {"nif_foreign_find_save_target", 1, nif_foreign_find_save_target, 0},
     {"nif_foreign_get_suffixes", 0, nif_foreign_get_suffixes, 0},
     {"nif_foreign_get_loader_suffixes", 0, nif_foreign_get_loader_suffixes, 0},

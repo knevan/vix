@@ -107,7 +107,6 @@ static VixResult get_operation_properties(ErlNifEnv *env, VipsOperation *op) {
 
 static VixResult set_operation_properties(ErlNifEnv *env, VipsOperation *op,
                                           ERL_NIF_TERM list) {
-  guint length = 0;
   ERL_NIF_TERM head;
   VixResult res;
   const ERL_NIF_TERM *tup;
@@ -119,17 +118,12 @@ static VixResult set_operation_properties(ErlNifEnv *env, VipsOperation *op,
 
   GValue gvalue = {0};
 
-  if (!enif_get_list_length(env, list, &length)) {
+  if (!enif_is_list(env, list)) {
     SET_ERROR_RESULT(env, "failed to get param list length", res);
     return res;
   }
 
-  for (guint i = 0; i < length; i++) {
-    if (!enif_get_list_cell(env, list, &head, &list)) {
-      SET_ERROR_RESULT(env, "failed to get param list entry", res);
-      return res;
-    }
-
+  while (enif_get_list_cell(env, list, &head, &list)) {
     if (!enif_get_tuple(env, head, &count, &tup)) {
       SET_ERROR_RESULT(env, "failed to get param tuple", res);
       return res;
@@ -158,6 +152,11 @@ static VixResult set_operation_properties(ErlNifEnv *env, VipsOperation *op,
       return res;
   }
 
+  if (!enif_is_empty_list(env, list)) {
+    SET_ERROR_RESULT(env, "failed to get param list entry", res);
+    return res;
+  }
+
   SET_VIX_RESULT(res, list);
   return res;
 }
@@ -167,10 +166,7 @@ ERL_NIF_TERM nif_vips_operation_call(ErlNifEnv *env, int argc,
   VixResult res;
   VipsOperation *op = NULL;
   VipsOperation *new_op;
-  ErlNifTime start;
   char op_name[200] = {0};
-
-  start = enif_monotonic_time(ERL_NIF_USEC);
 
   ASSERT_ARGC(argc, 2);
 
@@ -208,7 +204,6 @@ free_and_exit:
   g_object_unref(op);
 
 exit:
-  notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
   if (res.is_success)
     return make_ok(env, res.result);
   else
@@ -253,9 +248,6 @@ ERL_NIF_TERM nif_vips_operation_get_arguments(ErlNifEnv *env, int argc,
   char op_name[200] = {0};
   ArgumentCollector collector;
   ERL_NIF_TERM description, result;
-  ErlNifTime start;
-
-  start = enif_monotonic_time(ERL_NIF_USEC);
 
   if (!get_binary(env, argv[0], op_name, 200)) {
     result = raise_badarg(env, "operation name must be a valid string");
@@ -282,7 +274,6 @@ ERL_NIF_TERM nif_vips_operation_get_arguments(ErlNifEnv *env, int argc,
   g_object_unref(op);
 
 exit:
-  notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
   return result;
 }
 
@@ -339,9 +330,6 @@ ERL_NIF_TERM nif_vips_operation_list(ErlNifEnv *env, int argc,
   GType type;
   GArray *types;
   ERL_NIF_TERM list, name;
-  ErlNifTime start;
-
-  start = enif_monotonic_time(ERL_NIF_USEC);
 
   types = g_array_new(FALSE, FALSE, sizeof(GType));
   vips_type_map_all(VIPS_TYPE_OPERATION, collect_operation_types, types);
@@ -357,7 +345,6 @@ ERL_NIF_TERM nif_vips_operation_list(ErlNifEnv *env, int argc,
 
   g_array_unref(types);
 
-  notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
   return list;
 }
 
@@ -372,10 +359,7 @@ ERL_NIF_TERM nif_vips_enum_list(ErlNifEnv *env, int argc,
   GEnumClass *enum_class;
   ERL_NIF_TERM enum_values, tuple, enum_atom, enum_int, enums, name;
   guint count = 0;
-  ErlNifTime start;
   const char *nick;
-
-  start = enif_monotonic_time(ERL_NIF_USEC);
 
   types = g_type_children(G_TYPE_ENUM, &count);
   enums = enif_make_list(env, 0);
@@ -409,7 +393,6 @@ ERL_NIF_TERM nif_vips_enum_list(ErlNifEnv *env, int argc,
 
   g_free(types);
 
-  notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
   return enums;
 }
 
@@ -424,10 +407,7 @@ ERL_NIF_TERM nif_vips_flag_list(ErlNifEnv *env, int argc,
   GFlagsClass *flag_class;
   ERL_NIF_TERM flag_values, tuple, flag_atom, flag_int, flags, name;
   guint count = 0;
-  ErlNifTime start;
   const char *nick;
-
-  start = enif_monotonic_time(ERL_NIF_USEC);
 
   types = g_type_children(G_TYPE_FLAGS, &count);
   flags = enif_make_list(env, 0);
@@ -461,7 +441,6 @@ ERL_NIF_TERM nif_vips_flag_list(ErlNifEnv *env, int argc,
 
   g_free(types);
 
-  notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
   return flags;
 }
 

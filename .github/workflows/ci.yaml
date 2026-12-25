@@ -4,6 +4,7 @@ on:
     branches: [master, dev]
   pull_request:
     branches: [master, dev]
+    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
 
 permissions:
@@ -15,6 +16,10 @@ concurrency:
 
 jobs:
   linux:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'run-ci') ||
+      (github.event.action != 'labeled' && (github.head_ref != 'sync/upstream' || contains(github.event.pull_request.labels.*.name, 'run-ci')))
     name: Linux x64
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -101,9 +106,6 @@ jobs:
           - os: ubuntu-24.04-arm
             otp: 29.x
             elixir: 1.20.x
-          - os: macos-15
-            otp: 27.x
-            elixir: 1.18.x
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -127,6 +129,10 @@ jobs:
     uses: ./.github/workflows/windows.yaml
 
   lint:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'run-ci') ||
+      (github.event.action != 'labeled' && (github.head_ref != 'sync/upstream' || contains(github.event.pull_request.labels.*.name, 'run-ci')))
     name: Lint & Type Check
     env:
       CC: gcc

@@ -1,0 +1,129 @@
+name: Sync Upstream
+
+on:
+  schedule:
+    # Run every 12 hours (00:00 and 12:00 UTC)
+    - cron: '0 */12 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.SYNC_PAT || secrets.GITHUB_TOKEN }}
+
+      - name: Sync with upstream
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_PAT || secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          UPSTREAM_URL: https://github.com/akash-akya/vix.git
+          UPSTREAM_BRANCH: master
+          SYNC_BRANCH: sync/upstream
+          BASE_BRANCH: master
+        run: |
+          set -euo pipefail
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+          git remote add upstream "$UPSTREAM_URL"
+          git fetch upstream "$UPSTREAM_BRANCH"
+
+          ahead_of_base=$(git rev-list --count "origin/${BASE_BRANCH}..upstream/${UPSTREAM_BRANCH}")
+          if [ "$ahead_of_base" -eq 0 ]; then
+            echo "Already up to date with upstream/${UPSTREAM_BRANCH}."
+            exit 0
+          fi
+
+          pr_number=$(gh pr list --repo "$GH_REPO" --head "$SYNC_BRANCH" --base "$BASE_BRANCH" --state open --json number --jq '.[0].number // empty')
+
+          has_open_pr=false
+          is_pure_upstream=false
+          if [ -n "$pr_number" ] && git fetch origin "$SYNC_BRANCH" 2>/dev/null; then
+            has_open_pr=true
+            ahead_of_pr=$(git rev-list --count "origin/${SYNC_BRANCH}..upstream/${UPSTREAM_BRANCH}")
+            if [ "$ahead_of_pr" -eq 0 ]; then
+              echo "Open PR #${pr_number} already includes the latest upstream/${UPSTREAM_BRANCH} commits."
+              exit 0
+            fi
+
+            if git merge-base --is-ancestor "origin/${SYNC_BRANCH}" "upstream/${UPSTREAM_BRANCH}" && \
+               ! git merge-base --is-ancestor "origin/${BASE_BRANCH}" "origin/${SYNC_BRANCH}"; then
+              is_pure_upstream=true
+            fi
+          fi
+
+          has_conflict=false
+          conflict_files=""
+
+          if [ "$has_open_pr" = false ] || [ "$is_pure_upstream" = true ]; then
+            git checkout -B "$SYNC_BRANCH" "origin/${BASE_BRANCH}"
+            force_push=true
+
+            if ! git merge --no-edit "upstream/${UPSTREAM_BRANCH}"; then
+              conflict_files=$(git diff --name-only --diff-filter=U || true)
+              git merge --abort || true
+              has_conflict=true
+              echo "::warning::Merge conflict while syncing upstream/${UPSTREAM_BRANCH}. Pushing upstream/${UPSTREAM_BRANCH} directly to ${SYNC_BRANCH} for manual resolution."
+              git checkout -B "$SYNC_BRANCH" "upstream/${UPSTREAM_BRANCH}"
+            fi
+          else
+            git checkout -B "$SYNC_BRANCH" "origin/${SYNC_BRANCH}"
+            force_push=false
+
+            if ! git merge --no-edit "upstream/${UPSTREAM_BRANCH}"; then
+              conflict_files=$(git diff --name-only --diff-filter=U || true)
+              git merge --abort || true
+              upstream_sha=$(git rev-parse --short "upstream/${UPSTREAM_BRANCH}")
+              echo "::warning::New upstream commits (${upstream_sha}) conflict with existing PR #${pr_number}. Skipping force-push to preserve branch state."
+
+              last_comment=$(gh pr view --repo "$GH_REPO" "$pr_number" --json comments --jq '.comments[-1].body // ""')
+              if [[ "$last_comment" != *"$upstream_sha"* ]]; then
+                comment_body=$(printf 'New upstream commits arrived on `%s` (`%s`), but merging them automatically into `%s` hit conflicts in:\n```\n%s\n```\nPlease resolve manually locally (`git fetch origin && git checkout %s && git merge upstream/%s`).' \
+                  "$UPSTREAM_BRANCH" "$upstream_sha" "$SYNC_BRANCH" "$conflict_files" "$SYNC_BRANCH" "$UPSTREAM_BRANCH")
+                gh pr comment --repo "$GH_REPO" "$pr_number" --body "$comment_body"
+              fi
+              exit 0
+            fi
+          fi
+
+          if [ "$force_push" = true ]; then
+            git push -f origin "$SYNC_BRANCH"
+          else
+            git push origin "$SYNC_BRANCH"
+          fi
+
+          commits=$(git log --oneline --no-decorate -n 30 "origin/${BASE_BRANCH}..${SYNC_BRANCH}")
+          total_commits=$(git rev-list --count "origin/${BASE_BRANCH}..${SYNC_BRANCH}")
+
+          conflict_note=""
+          if [ "$has_conflict" = true ]; then
+            conflict_note=$(printf '\n\n> [!WARNING]\n> Automatic merge hit conflicts, so `%s` points directly to `upstream/%s` for manual conflict resolution.\n>\n> 1. Resolve conflicts in the GitHub UI (**Resolve conflicts**) or locally (`git fetch origin && git checkout %s && git merge origin/%s`).\n> 2. Merge this PR using **Create a merge commit** (avoid *Squash* or *Rebase* so upstream commit history stays tracked).\n\n**Conflicting files:**\n```\n%s\n```' \
+              "$SYNC_BRANCH" "$UPSTREAM_BRANCH" "$SYNC_BRANCH" "$BASE_BRANCH" "$conflict_files")
+          fi
+
+          body=$(printf 'Automated sync of `%s` from [akash-akya/vix](%s).\n\n**%s commit(s)** ahead of `%s`:\n```\n%s\n```%s' \
+            "$UPSTREAM_BRANCH" "$UPSTREAM_URL" "$total_commits" "$BASE_BRANCH" "$commits" "$conflict_note")
+
+          if [ "$has_open_pr" = true ]; then
+            gh pr edit --repo "$GH_REPO" "$pr_number" --body "$body"
+            echo "Updated existing PR #${pr_number}."
+          else
+            gh pr create \
+              --repo "$GH_REPO" \
+              --base "$BASE_BRANCH" \
+              --head "$SYNC_BRANCH" \
+              --title "chore: sync upstream changes from akash-akya/vix" \
+              --body "$body"
+          fi

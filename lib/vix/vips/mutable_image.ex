@@ -149,6 +149,11 @@ defmodule Vix.Vips.MutableImage do
   end
 
   @doc false
+  def finalize(%MutableImage{pid: pid}) do
+    GenServer.call(pid, :finalize)
+  end
+
+  @doc false
   def stop(%MutableImage{pid: pid}) do
     GenServer.stop(pid, :normal)
   end
@@ -197,6 +202,11 @@ defmodule Vix.Vips.MutableImage do
   @impl true
   def handle_call(:to_image, _from, %{image: image} = state) do
     {:reply, {:ok, image}, state}
+  end
+
+  @impl true
+  def handle_call(:finalize, _from, %{image: image}) do
+    {:stop, :normal, {:ok, image}, %{image: nil}}
   end
 
   @impl true

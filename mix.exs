@@ -1,8 +1,8 @@
 defmodule Vix.MixProject do
   use Mix.Project
 
-  @version "0.46.0"
-  @scm_url "https://github.com/akash-akya/vix"
+  @version "0.45.0-win.1"
+  @scm_url "https://github.com/knevan/vix"
   @valid_compilation_modes [
     "PRECOMPILED_NIF_AND_LIBVIPS",
     "PRECOMPILED_LIBVIPS",
@@ -42,7 +42,7 @@ defmodule Vix.MixProject do
         "precompiled_libvips/versions.json"
       ],
       make_precompiler_nif_versions: [
-        versions: ["2.16", "2.17"]
+        versions: ["2.16", "2.17", "2.18"]
       ],
       make_force_build: mode == "PRECOMPILED_LIBVIPS",
       cc_precompiler: [

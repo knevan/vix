@@ -135,6 +135,8 @@ end
 
 That's it! Vix includes prebuilt binaries for macOS, Linux and Windows x64.
 
+> **Windows Note:** Prebuilt binaries (`x86_64-windows-msvc`) require no C compiler. If compiling from source (`PRECOMPILED_LIBVIPS` or `PLATFORM_PROVIDED_LIBVIPS`), Visual Studio Build Tools (MSVC `cl.exe` + `nmake.exe`) are required.
+
 ## Advanced Setup
 
 Using your system's libvips requires GLib 2.58 or later. Set this before compilation:

@@ -36,15 +36,15 @@ vix-*.tar
 /obj
 
 *.o
+*.obj
+*.lib
+*.exp
 
 # Bench
 /bench/_build/
 /bench/deps/
 /bench/output/
 /bench/out_*.png
-
-# Ignore pre-compiler checksum file
-checksum.exs
 
 # C Dependency Files
 *.d

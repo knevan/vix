@@ -705,18 +705,25 @@ defmodule Vix.Vips.Image do
 
   # appends chunk by chunk, since collecting the chunks first holds the data twice
   defp enum_to_binary(enum) do
-    Enum.reduce_while(enum, {:ok, <<>>}, fn chunk, {:ok, acc} ->
-      case chunk_to_binary(chunk) do
-        {:ok, bin} -> {:cont, {:ok, <<acc::binary, bin::binary>>}}
-        error -> {:halt, error}
-      end
-    end)
-  end
+    bin =
+      Enum.reduce(enum, <<>>, fn
+        chunk, acc when is_binary(chunk) ->
+          <<acc::binary, chunk::binary>>
 
-  defp chunk_to_binary(chunk) do
-    {:ok, IO.iodata_to_binary(chunk)}
-  rescue
-    ArgumentError -> {:error, "argument must be stream of iodata"}
+        chunk, acc ->
+          bin =
+            try do
+              IO.iodata_to_binary(chunk)
+            rescue
+              ArgumentError -> throw(:invalid_iodata)
+            end
+
+          <<acc::binary, bin::binary>>
+      end)
+
+    {:ok, bin}
+  catch
+    :invalid_iodata -> {:error, "argument must be stream of iodata"}
   end
 
   # for backward compatibility
@@ -835,12 +842,10 @@ defmodule Vix.Vips.Image do
   """
   @spec to_list(t()) :: {:ok, list(list(list(number())))} | {:error, term}
   def to_list(%Image{} = image) do
-    with {:ok, binary} <- write_to_binary(image) do
-      width = width(image)
-      bands = bands(image)
-
+    with {:ok, %{binary: binary, width: width, bands: bands, band_format: format}} <-
+           write_area_to_binary(image) do
       list =
-        binary_to_list(binary, format(image))
+        binary_to_list(binary, format)
         |> Enum.chunk_every(bands)
         |> Enum.chunk_every(width)
 
@@ -1111,12 +1116,13 @@ defmodule Vix.Vips.Image do
   """
   @spec write_to_tensor(t()) :: {:ok, Vix.Tensor.t()} | {:error, term()}
   def write_to_tensor(%Image{} = image) do
-    with {:ok, binary} <- write_to_binary(image) do
+    with {:ok, %{binary: binary, width: width, height: height, bands: bands, band_format: format}} <-
+           write_area_to_binary(image) do
       tensor = %Vix.Tensor{
         data: binary,
-        shape: {height(image), width(image), bands(image)},
+        shape: {height, width, bands},
         names: [:height, :width, :bands],
-        type: Vix.Tensor.type(image)
+        type: Vix.Tensor.format_to_nx_type(format)
       }
 
       {:ok, tensor}
@@ -1148,11 +1154,8 @@ defmodule Vix.Vips.Image do
 
   """
   @spec write_to_binary(t()) :: {:ok, binary()} | {:error, term()}
-  def write_to_binary(image) do
-    case write_area_to_binary(image) do
-      {:ok, %{binary: binary}} -> {:ok, binary}
-      error -> error
-    end
+  def write_to_binary(%Image{ref: vips_image}) do
+    Nif.nif_image_write_to_binary(vips_image)
   end
 
   @doc """
@@ -1339,17 +1342,18 @@ defmodule Vix.Vips.Image do
     try do
       case callback.(mut_image) do
         %MutableImage{pid: ^pid} ->
-          MutableImage.to_image(mut_image)
+          MutableImage.finalize(mut_image)
 
         :ok ->
-          MutableImage.to_image(mut_image)
+          MutableImage.finalize(mut_image)
 
         {:ok, result} ->
-          with {:ok, image} <- MutableImage.to_image(mut_image) do
+          with {:ok, image} <- MutableImage.finalize(mut_image) do
             {:ok, {image, result}}
           end
 
         {:error, reason} ->
+          MutableImage.stop(mut_image)
           {:error, reason}
 
         other ->
@@ -1357,8 +1361,15 @@ defmodule Vix.Vips.Image do
                 "mutate callback must return the mutated image, `:ok`, " <>
                   "`{:ok, result}` or `{:error, reason}`, got: #{inspect(other)}"
       end
-    after
-      MutableImage.stop(mut_image)
+    catch
+      kind, reason ->
+        try do
+          MutableImage.stop(mut_image)
+        catch
+          :exit, _ -> :ok
+        end
+
+        :erlang.raise(kind, reason, __STACKTRACE__)
     end
   end
 
@@ -1433,9 +1444,6 @@ defmodule Vix.Vips.Image do
   end
 
   for {name, spec} <- %{
-        "width" => quote(do: pos_integer()),
-        "height" => quote(do: pos_integer()),
-        "bands" => quote(do: pos_integer()),
         "xres" => quote(do: float()),
         "yres" => quote(do: float()),
         "xoffset" => quote(do: integer()),
@@ -1446,10 +1454,7 @@ defmodule Vix.Vips.Image do
         "offset" => quote(do: float()),
         "page-height" => quote(do: integer()),
         "n-pages" => quote(do: integer()),
-        "orientation" => quote(do: integer()),
-        "interpretation" => quote(do: Vix.Vips.Operation.vips_interpretation()),
-        "coding" => quote(do: Vix.Vips.Operation.vips_coding()),
-        "format" => quote(do: Vix.Vips.Operation.vips_band_format())
+        "orientation" => quote(do: integer())
       } do
     func_name = name |> String.replace("-", "_") |> String.to_atom()
 
@@ -1467,6 +1472,103 @@ defmodule Vix.Vips.Image do
         {:ok, value} -> value
         {:error, error} -> raise to_string(error)
       end
+    end
+  end
+
+  @doc """
+  Get "width" of the image
+
+  > #### More details {: .tip}
+  >
+  > See [libvips docs](https://libvips.github.io/libvips/API/current/libvips-header.html#vips-image-get-width) for more details regarding `width` function
+
+  """
+  @spec width(__MODULE__.t()) :: pos_integer() | no_return()
+  def width(%Image{ref: vips_image}) do
+    case Nif.nif_image_width(vips_image) do
+      {:ok, value} -> value
+      {:error, error} -> raise to_string(error)
+    end
+  end
+
+  @doc """
+  Get "height" of the image
+
+  > #### More details {: .tip}
+  >
+  > See [libvips docs](https://libvips.github.io/libvips/API/current/libvips-header.html#vips-image-get-height) for more details regarding `height` function
+
+  """
+  @spec height(__MODULE__.t()) :: pos_integer() | no_return()
+  def height(%Image{ref: vips_image}) do
+    case Nif.nif_image_height(vips_image) do
+      {:ok, value} -> value
+      {:error, error} -> raise to_string(error)
+    end
+  end
+
+  @doc """
+  Get "bands" of the image
+
+  > #### More details {: .tip}
+  >
+  > See [libvips docs](https://libvips.github.io/libvips/API/current/libvips-header.html#vips-image-get-bands) for more details regarding `bands` function
+
+  """
+  @spec bands(__MODULE__.t()) :: pos_integer() | no_return()
+  def bands(%Image{ref: vips_image}) do
+    case Nif.nif_image_bands(vips_image) do
+      {:ok, value} -> value
+      {:error, error} -> raise to_string(error)
+    end
+  end
+
+  @doc """
+  Get "interpretation" of the image
+
+  > #### More details {: .tip}
+  >
+  > See [libvips docs](https://libvips.github.io/libvips/API/current/libvips-header.html#vips-image-get-interpretation) for more details regarding `interpretation` function
+
+  """
+  @spec interpretation(__MODULE__.t()) ::
+          Vix.Vips.Operation.vips_interpretation() | no_return()
+  def interpretation(%Image{ref: vips_image}) do
+    case Nif.nif_image_interpretation(vips_image) do
+      {:ok, value} -> decode_interpretation(value)
+      {:error, error} -> raise to_string(error)
+    end
+  end
+
+  @doc """
+  Get "coding" of the image
+
+  > #### More details {: .tip}
+  >
+  > See [libvips docs](https://libvips.github.io/libvips/API/current/libvips-header.html#vips-image-get-coding) for more details regarding `coding` function
+
+  """
+  @spec coding(__MODULE__.t()) :: Vix.Vips.Operation.vips_coding() | no_return()
+  def coding(%Image{ref: vips_image}) do
+    case Nif.nif_image_coding(vips_image) do
+      {:ok, value} -> decode_coding(value)
+      {:error, error} -> raise to_string(error)
+    end
+  end
+
+  @doc """
+  Get "format" of the image
+
+  > #### More details {: .tip}
+  >
+  > See [libvips docs](https://libvips.github.io/libvips/API/current/libvips-header.html#vips-image-get-format) for more details regarding `format` function
+
+  """
+  @spec format(__MODULE__.t()) :: Vix.Vips.Operation.vips_band_format() | no_return()
+  def format(%Image{ref: vips_image}) do
+    case Nif.nif_image_format(vips_image) do
+      {:ok, value} -> decode_format(value)
+      {:error, error} -> raise to_string(error)
     end
   end
 
@@ -1496,33 +1598,47 @@ defmodule Vix.Vips.Image do
           coding: Vix.Vips.Operation.vips_coding() | nil,
           format: Vix.Vips.Operation.vips_band_format() | nil
         }
-  def headers(image) do
-    [
-      :width,
-      :height,
-      :bands,
-      :xres,
-      :yres,
-      :xoffset,
-      :yoffset,
-      :filename,
-      :mode,
-      :scale,
-      :offset,
-      :"page-height",
-      :"n-pages",
-      :orientation,
-      :interpretation,
-      :coding,
-      :format
-    ]
-    |> Map.new(fn field ->
-      case header_value(image, to_string(field)) do
-        {:ok, value} -> {field, value}
-        {:error, _} -> {field, nil}
-      end
-    end)
+  def headers(%Image{ref: vips_image}) do
+    {:ok,
+     {width, height, bands, xres, yres, xoffset, yoffset, filename, mode, scale, offset,
+      page_height, n_pages, orientation, interpretation, coding, format}} =
+      Nif.nif_image_headers(vips_image)
+
+    %{
+      width: width,
+      height: height,
+      bands: bands,
+      xres: xres,
+      yres: yres,
+      xoffset: xoffset,
+      yoffset: yoffset,
+      filename: filename,
+      mode: mode,
+      scale: scale,
+      offset: offset,
+      "page-height": page_height,
+      "n-pages": n_pages,
+      orientation: orientation,
+      interpretation: decode_interpretation(interpretation),
+      coding: decode_coding(coding),
+      format: decode_format(format)
+    }
   end
+
+  defp decode_interpretation(value) when is_integer(value),
+    do: Vix.Vips.Enum.VipsInterpretation.to_erl_term(value)
+
+  defp decode_interpretation(value) when is_atom(value), do: value
+
+  defp decode_coding(value) when is_integer(value),
+    do: Vix.Vips.Enum.VipsCoding.to_erl_term(value)
+
+  defp decode_coding(value) when is_atom(value), do: value
+
+  defp decode_format(value) when is_integer(value),
+    do: Vix.Vips.Enum.VipsBandFormat.to_erl_term(value)
+
+  defp decode_format(value) when is_atom(value), do: value
 
   @doc """
   Returns 3 element tuple representing `{width, height, number_of_bands}`
@@ -1536,8 +1652,11 @@ defmodule Vix.Vips.Image do
   ```
   """
   @spec shape(Image.t()) :: {pos_integer, pos_integer, pos_integer}
-  def shape(%Image{} = image) do
-    {Image.width(image), Image.height(image), Image.bands(image)}
+  def shape(%Image{ref: vips_image}) do
+    case Nif.nif_image_shape(vips_image) do
+      {:ok, shape} -> shape
+      {:error, error} -> raise to_string(error)
+    end
   end
 
   defp normalize_string(str) when is_binary(str), do: str
