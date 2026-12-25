@@ -90,6 +90,7 @@ jobs:
 
               last_comment=$(gh pr view --repo "$GH_REPO" "$pr_number" --json comments --jq '.comments[-1].body // ""')
               if [[ "$last_comment" != *"$upstream_sha"* ]]; then
+                # shellcheck disable=SC2016
                 comment_body=$(printf 'New upstream commits arrived on `%s` (`%s`), but merging them automatically into `%s` hit conflicts in:\n```\n%s\n```\nPlease resolve manually locally (`git fetch origin && git checkout %s && git merge upstream/%s`).' \
                   "$UPSTREAM_BRANCH" "$upstream_sha" "$SYNC_BRANCH" "$conflict_files" "$SYNC_BRANCH" "$UPSTREAM_BRANCH")
                 gh pr comment --repo "$GH_REPO" "$pr_number" --body "$comment_body"
@@ -109,10 +110,12 @@ jobs:
 
           conflict_note=""
           if [ "$has_conflict" = true ]; then
+            # shellcheck disable=SC2016
             conflict_note=$(printf '\n\n> [!WARNING]\n> Automatic merge hit conflicts, so `%s` points directly to `upstream/%s` for manual conflict resolution.\n>\n> 1. Resolve conflicts in the GitHub UI (**Resolve conflicts**) or locally (`git fetch origin && git checkout %s && git merge origin/%s`).\n> 2. Merge this PR using **Create a merge commit** (avoid *Squash* or *Rebase* so upstream commit history stays tracked).\n\n**Conflicting files:**\n```\n%s\n```' \
               "$SYNC_BRANCH" "$UPSTREAM_BRANCH" "$SYNC_BRANCH" "$BASE_BRANCH" "$conflict_files")
           fi
 
+          # shellcheck disable=SC2016
           body=$(printf 'Automated sync of `%s` from [akash-akya/vix](%s).\n\n**%s commit(s)** ahead of `%s`:\n```\n%s\n```%s' \
             "$UPSTREAM_BRANCH" "$UPSTREAM_URL" "$total_commits" "$BASE_BRANCH" "$commits" "$conflict_note")
 

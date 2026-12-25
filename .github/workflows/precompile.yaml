@@ -143,8 +143,7 @@ jobs:
           (
             cd incoming
             for sum in */cache/*.tar.gz.sha256; do
-              archive="${sum%.sha256}"
-              (cd "$(dirname "$sum")" && sha256sum --check --strict "$(basename "$sum")")
+              (cd "$(dirname "$sum")" && sha256sum --check --strict "$(basename "$sum")") >&2
               cat "$sum"
             done | sort -k2 > ../release/SHA256SUMS
           )
